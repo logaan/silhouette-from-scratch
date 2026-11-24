@@ -40,6 +40,6 @@ export function optimisePaths(paths,{passes=1,join=true,reorder=true,collinear=t
 }
 export function previewSegments(job){
  let cursor=[0,0];const segments=[];
- for(const [stepIndex,step] of job.steps.entries())for(const [commandIndex,command] of step.commands.entries()){const match=/^([MD])(-?\d+),(-?\d+)$/.exec(command);if(!match)continue;const end=[Number(match[3])/20,Number(match[2])/20];segments.push({stepIndex,bridge:step.bridgeCommands?.includes(commandIndex)||false,from:cursor,to:end,travel:match[1]==='M',operation:step.label.startsWith('Crease')?'crease':'cut',label:step.label});cursor=end;}
+ for(const [stepIndex,step] of job.steps.entries())for(const [commandIndex,command] of step.commands.entries()){const match=/^([MD])(-?\d+),(-?\d+)$/.exec(command);if(!match)continue;const end=[Number(match[3])/20,Number(match[2])/20];segments.push({stepIndex,bridge:step.bridgeCommands?.includes(commandIndex)||false,from:cursor,to:end,travel:match[1]==='M',operation:step.sourceOperation??(step.label.startsWith('Crease')?'crease':'cut'),label:step.label});cursor=end;}
  return segments;
 }

@@ -93,9 +93,9 @@ export function positioned(drawing,{x=0,y=0,rotation=0}){
  const b=bounds(paths);return paths.map(p=>({...p,points:p.points.map(([px,py])=>[px-b.minX+x,py-b.minY+y])}));
 }
 export function validateSettings(preset){
- for(const op of ['cut','crease']){const s=preset[op];if(!s)throw Error(`Missing ${op} settings`);
+ for(const op of ['cut','crease',...(preset.pen!==undefined?['pen']:[])]){const s=preset[op];if(!s)throw Error(`Missing ${op} settings`);
   for(const [key,lo,hi] of [['force',1,33],['speed',1,30],['passes',1,10]])if(!Number.isInteger(s[key])||s[key]<lo||s[key]>hi)throw Error(`${op} ${key} must be ${lo}–${hi}`);
-  if(s.tool!==(op==='cut'?1:2))throw Error('Cut requires tool 1; crease requires tool 2');
+  if(s.tool!==(op==='cut'?1:2))throw Error('Cut requires tool 1; crease and pen require tool 2');
  }
  if(!Number.isInteger(preset.cut.depth)||preset.cut.depth<0||preset.cut.depth>10)throw Error('Blade depth must be 0–10');return preset;
 }

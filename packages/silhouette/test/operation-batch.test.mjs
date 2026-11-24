@@ -40,3 +40,13 @@ test('tool-phase runner confirms creases before sending cut setup and never retr
  let paused;const pausedAt=new Promise(resolve=>paused=resolve);
  const running=c.run(job,(p,label,d)=>{if(d.phase==='paused')paused();});await waiting;assert.equal(writes.length,6);assert(!c.log.some(e=>e.type==='step-complete'));c.pause();release();await pausedAt;assert.equal(writes.length,6);c.resume();await running;assert.equal(writes.length,8);assert.deepEqual(c.log.filter(e=>e.type==='batch-complete').map(e=>e.indices.length),[6,1,1]);assert.equal(c.log.find(e=>e.type==='batch-start').mode,'tool-phase');
 });
+test('pen strokes batch together and wait before blade setup',async()=>{
+ const job={steps:[step('Set pen tool',0),step('Draw 1',1),step('Draw 2',2),step('Set cut tool',0),step('Cut 1',3)]};
+ assert.deepEqual(operationBatch(job,1,'tool').indices,[1,2]);assert.equal(operationBatch(job,1,'tool').operation,'draw');
+ const c=new CameoBluetooth();c.connected=true;c.batchLimit='tool';const writes=[];let checks=0,release,reached;
+ const waiting=new Promise(resolve=>reached=resolve);
+ c.ready=async()=>{if(++checks===3){reached();await new Promise(resolve=>release=resolve);}};
+ c.send=async bytes=>writes.push(new TextDecoder().decode(bytes));
+ const running=c.run(job);await waiting;assert.equal(writes.length,3);assert(!c.log.some(e=>e.type==='step-complete'&&e.index===1));release();await running;
+ assert.equal(writes.length,5);assert.deepEqual(c.log.filter(e=>e.type==='batch-complete').map(e=>e.indices.length),[1,2,1,1]);
+});

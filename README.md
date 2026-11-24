@@ -9,7 +9,7 @@
 Two reusable libraries and a static browser app for the **Silhouette Cameo 5 Alpha**. Import a DXF, position it on a sheet, choose a material preset, and send a job directly from Chrome over Bluetooth. Files stay in your browser; no backend is required.
 
 - Pure red (`#FF0000`) cuts with the AutoBlade in holder 1.
-- Pure blue (`#0000FF`) creases with the embossing tool in holder 2.
+- Pure blue (`#0000FF`) creases with the embossing tool or draws with a pen in holder 2. Choose **Blue-path tool → Pen · draw** on Material to use the pen; red paths still cut. A blue-only DXF runs without blade setup.
 - All other colours are ignored.
 - Supports 12 × 12″ and 12 × 24″ mats, configurable sheet sizes, and either operation order.
 
@@ -74,10 +74,12 @@ Open [localhost:4173](http://127.0.0.1:4173) in Chrome. Bluetooth requires HTTPS
 ## Use
 
 1. Close Silhouette Studio and connect the Cameo in Chrome.
-2. Select a material. Its default mat and sheet size are selected automatically and can be changed. Tracking preparation is enabled by default: before the job, it uses the observed 279.8 mm feed-and-return cycle to help roller grip and repeat-pass alignment. This is not obstruction detection; keep space clear in front of and behind the machine. Uncheck it to skip preparation.
+2. Select a material and the blue-path tool (emboss or pen). Pen settings are independent of crease settings and start at force 1, speed 2 and one pass. Its default mat and sheet size are selected automatically and can be changed. Tracking preparation is enabled by default: before the job, it uses the observed 279.8 mm feed-and-return cycle to help roller grip and repeat-pass alignment. This is not obstruction detection; keep space clear in front of and behind the machine. Uncheck it to skip preparation.
 3. Import a DXF or try the included colour test or eight-compartment box. Position the drawing with the mat preview; keep active paths at least 3 mm inside the sheet edges.
 4. Preview the operation sequence. Automatic optimisation joins touching paths and starts the job nearest the top-left corner. It chooses subsequent paths, including after a tool change, from the tool’s current endpoint, can reverse open paths, and chooses nearby entry vertices on closed shapes. Collinear moves receive a small preference, with horizontal moves favoured. Repeat passes reverse direction to avoid return trips. Each optimisation has its own checkbox, enabled by default. Turn all of them off to preserve the original path order within each operation group. Continuous repeat creasing keeps the emboss tool down while traversing each path back and forth for the selected number of passes; cuts retain separate passes. Cut-line joining is enabled by default when creasing first: short red sections can connect blue creases without lifting, and added creasing appears in teal. Turn this off independently if desired. Preview controls provide reset, rewind, previous operation, play/pause, next operation and fast forward; animation speed is illustrative.
 5. Load the mat, check the tools and settings, acknowledge the risk, and run the job.
+
+Pen mode uses separate lifted passes and disables cut-line crease joining and continuous crease passes, so those options cannot add ink strokes. Preview and activity show pen operations as **draw**, and review identifies the pen in holder 2. Optimised DXF exports preserve blue geometry; select the pen in Studio when using an exported file.
 
 The Preview screen can download an optimised DXF for other software. It contains millimetre-scale red/blue polylines in the chosen order, including joins, selected entry points and added crease connections. Ignored geometry is omitted. Each path is exported once: configure passes and tools in Studio. Buffering, tracking preparation and continuous repeat-pass execution cannot be encoded; Studio may reorder imported paths.
 
@@ -87,7 +89,7 @@ Machine Activity highlights outstanding paths and marks operations complete when
 
 Buffering is enabled by default: send all operations for the current tool, then wait for the Cameo to report ready before switching tools. Setup, tracking preparation and return-to-origin remain separate. Bluetooth writes remain sequential and acknowledged. Disable buffering to wait after every operation. The activity view highlights all unconfirmed operations; it cannot identify which queued operation is physically moving.
 
-**Pause sending** prevents additional operations from being sent after the current transmission, but cannot retract queued work. The whole current cut or crease phase may finish before the pause takes effect. Resume requires inline confirmation and continues without replaying completed work. Use the Cameo’s physical pause button to stop movement already buffered in the machine.
+**Pause sending** prevents additional operations from being sent after the current transmission, but cannot retract queued work. The whole current cut, crease or draw phase may finish before the pause takes effect. Resume requires inline confirmation and continues without replaying completed work. Use the Cameo’s physical pause button to stop movement already buffered in the machine.
 
 ## Presets
 
@@ -111,7 +113,16 @@ crease:
   force: 33
   speed: 5
   passes: 2
+pen:
+  tool: 2
+  force: 1
+  speed: 2
+  passes: 1
 ```
+
+`pen` settings are optional for library consumers using emboss-only jobs. Pass `blueTool: 'pen'` to `compileJob` to draw blue geometry using `settings.pen`; the default is `blueTool: 'emboss'`. Pen jobs require holder 2.
+
+Generated pen jobs have been checked in simulation but still need an attended hardware test.
 
 Sheet-size fields:
 

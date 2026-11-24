@@ -18,11 +18,11 @@ let device=new (dryRun?DryRunCameo:CameoBluetooth)(connectionChanged);
 
 function toast(message){$('toast').textContent=message;$('toast').hidden=false;setTimeout(()=>$('toast').hidden=true,10000);}
 function node(tag,attrs,parent){const el=document.createElementNS(NS,tag);for(const [k,v]of Object.entries(attrs))el.setAttribute(k,v);parent.appendChild(el);return el;}
-function options(){const size=config.sizes.find(s=>s.id===$('sheet').value);return {mat:$('mat').value,sheetWidth:$('landscape').checked?size.height_mm:size.width_mm,sheetHeight:$('landscape').checked?size.width_mm:size.height_mm,x:Number($('x').value),y:Number($('y').value),rotation:Number($('rotation').value),order:$('order').value,prepareTracking:$('prepare-tracking').checked,optimisations:{join:$('join-paths').checked,reorder:$('optimise').checked,collinear:$('collinear').checked,reversePasses:$('reverse-passes').checked,creaseBridges:$('crease-bridges').checked,continuousCreases:$('continuous-creases').checked,batching:$('batch-operations').checked}};}
-function preset(){const p=structuredClone(config.materials.find(p=>p.id===$('material').value));for(const op of ['cut','crease'])for(const key of ['force','speed','passes',...(op==='cut'?['depth']:[])])p[op][key]=Number($(`${op}-${key}`).value);return p;}
-function loadPreset(){const p=config.materials.find(p=>p.id===$('material').value);$('mat').value=p.mat;$('sheet').value=p.size;$('landscape').checked=false;for(const op of ['cut','crease'])for(const key of ['force','speed','passes',...(op==='cut'?['depth']:[])])$(`${op}-${key}`).value=p[op][key];render();}
+function options(){const size=config.sizes.find(s=>s.id===$('sheet').value);return {mat:$('mat').value,sheetWidth:$('landscape').checked?size.height_mm:size.width_mm,sheetHeight:$('landscape').checked?size.width_mm:size.height_mm,x:Number($('x').value),y:Number($('y').value),rotation:Number($('rotation').value),order:$('order').value,blueTool:$('blue-tool').value,prepareTracking:$('prepare-tracking').checked,optimisations:{join:$('join-paths').checked,reorder:$('optimise').checked,collinear:$('collinear').checked,reversePasses:$('reverse-passes').checked,creaseBridges:$('crease-bridges').checked,continuousCreases:$('continuous-creases').checked,batching:$('batch-operations').checked}};}
+function preset(){const p=structuredClone(config.materials.find(p=>p.id===$('material').value));for(const op of ['cut','crease','pen'])for(const key of ['force','speed','passes',...(op==='cut'?['depth']:[])])p[op][key]=Number($(`${op}-${key}`).value);return p;}
+function loadPreset(){const p=config.materials.find(p=>p.id===$('material').value);$('mat').value=p.mat;$('sheet').value=p.size;$('landscape').checked=false;$('blue-tool').value='emboss';for(const op of ['cut','crease','pen'])for(const key of ['force','speed','passes',...(op==='cut'?['depth']:[])])$(`${op}-${key}`).value=p[op][key];render();}
 function render(){
- if(!config)return;reviewed=null;job=null;$('crease-bridges').disabled=busy||$('order').value!=='crease-first';$('bridge-note').textContent=$('order').value!=='crease-first'?'Available when creasing before cutting.':'Follows short red sections to join blue creases without lifting. Added creasing is shown in teal.';
+ if(!config)return;reviewed=null;job=null;const pen=$('blue-tool').value==='pen';$('crease-settings').hidden=pen;$('pen-settings').hidden=!pen;$('blue-title').textContent=pen?'Draw':'Crease';$('blue-holder').textContent=pen?'Pen · holder 2':'Emboss tool · holder 2';$('blue-legend').textContent=pen?'Blue draws':'Blue creases';$('order').options[0].textContent=pen?'Draw, then cut':'Crease, then cut';$('order').options[1].textContent=pen?'Cut, then draw':'Cut, then crease';$('continuous-creases').disabled=busy||pen;$('crease-bridges').disabled=busy||pen||$('order').value!=='crease-first';$('bridge-note').textContent=pen?'Crease connections and continuous crease passes are disabled for pens to avoid extra ink.':$('order').value!=='crease-first'?'Available when creasing before cutting.':'Follows short red sections to join blue creases without lifting. Added creasing is shown in teal.';
  const o=screen==='run'&&liveRun?liveRun.job.options:options(),mat=MATS[o.mat],art=$('mat-art'),draw=$('drawing-art');art.replaceChildren();draw.replaceChildren();
  if(viewMat!==o.mat){viewMat=o.mat;view={x:-18,y:-18,width:mat.width+36,height:mat.height+36};$('canvas').style.aspectRatio=`${mat.width+36} / ${mat.height+36}`;}
  applyView();$('mat-label').textContent=mat.name;
@@ -33,7 +33,7 @@ function render(){
  node('rect',{x:3,y:3,width:Math.max(0,o.sheetWidth-6),height:Math.max(0,o.sheetHeight-6),fill:'none',stroke:'#aebbaa','stroke-width':.35,'stroke-dasharray':'2 2'},art);
  for(let i=0;i<=mat.width/25.4;i++){const t=node('text',{x:i*25.4,y:-4,'text-anchor':'middle','font-size':3.5,fill:'#81917a'},art);t.textContent=i;}
  for(let i=1;i<=mat.height/25.4;i++){const t=node('text',{x:-5,y:i*25.4,'text-anchor':'middle','font-size':3.5,fill:'#81917a'},art);t.textContent=i;}
- $('empty').hidden=!!drawing;$('counts').textContent=drawing?`${drawing.counts.cut} cut · ${drawing.counts.crease} crease · ${drawing.counts.ignored} ignored`:'Pure #FF0000 and #0000FF only.';
+ $('empty').hidden=!!drawing;$('counts').textContent=drawing?`${drawing.counts.cut} cut · ${drawing.counts.crease} ${pen?'draw':'crease'} · ${drawing.counts.ignored} ignored`:'Pure #FF0000 and #0000FF only.';
  let valid=false;
  try{
   if(!drawing)throw Error('Import a drawing to prepare a job.');
@@ -52,7 +52,7 @@ function download(name,data,type='application/json'){const url=URL.createObjectU
 function review(){if(!job)return;reviewed=structuredClone(job);const content=$('review-content');content.replaceChildren();
  const p=document.createElement('p');p.textContent=`${job.material} · ${MATS[job.mat].name} mat · ${job.sheet.width} × ${job.sheet.height} mm material`;content.appendChild(p);
  const table=document.createElement('table'),tr=document.createElement('tr');for(const h of ['Operation','Tool','Force','Speed','Depth','Passes']){const th=document.createElement('th');th.textContent=h;tr.appendChild(th);}table.appendChild(tr);
- for(const op of job.operations){const row=document.createElement('tr');for(const value of [op.operation,op.tool,op.force,op.speed,op.depth??'—',op.passes]){const td=document.createElement('td');td.textContent=value;row.appendChild(td);}table.appendChild(row);}content.appendChild(table);
+ for(const op of job.operations){const row=document.createElement('tr');for(const value of [op.operation,`${op.operation==='draw'?'Pen':op.operation==='cut'?'AutoBlade':'Emboss'} · holder ${op.tool}`,op.force,op.speed,op.depth??'—',op.passes]){const td=document.createElement('td');td.textContent=value;row.appendChild(td);}table.appendChild(row);}content.appendChild(table);
  if(job.preparation.enabled){const preparation=document.createElement('p');preparation.textContent=`Before the first operation: feed the mat ${job.preparation.feedMm} mm and return to prepare tracking.`;content.appendChild(preparation);}
  const note=document.createElement('p');note.textContent=`${job.ignored} ignored entities excluded. Placement: ${job.options.x}, ${job.options.y} mm.`;content.appendChild(note);
  $('ready-check').checked=false;updateRun();preparePreview();if(screen!=='preview')navigate('preview');}
@@ -82,7 +82,7 @@ $('file').addEventListener('change',e=>importFile(e.target.files[0]));
 $('drop').addEventListener('dragover',e=>e.preventDefault());$('drop').addEventListener('drop',e=>{e.preventDefault();importFile(e.dataTransfer.files[0]);});
 $('example').onclick=async()=>{try{const response=await fetch('./example.dxf');if(!response.ok)throw Error('Example unavailable');await importText(await response.text(),'Colour protocol test · 70 mm');}catch(err){toast(err.message);}};
 $('units').onchange=()=>{if(rawText)importText(rawText,$('filename').textContent);};
-for(const id of ['mat','sheet','landscape','prepare-tracking','x','y','rotation','order','show-ignored','cut-force','cut-speed','cut-depth','cut-passes','crease-force','crease-speed','crease-passes'])$(id).addEventListener('input',render);
+for(const id of ['mat','sheet','landscape','prepare-tracking','x','y','rotation','order','show-ignored','cut-force','cut-speed','cut-depth','cut-passes','crease-force','crease-speed','crease-passes','blue-tool','pen-force','pen-speed','pen-passes'])$(id).addEventListener('input',render);
 $('material').onchange=loadPreset;$('reset').onclick=loadPreset;
 function centreDrawing(){if(!drawing)return;const o=options(),b=bounds(positioned(drawing,{...o,x:0,y:0}));$('x').value=((o.sheetWidth-b.width)/2).toFixed(2);$('y').value=((o.sheetHeight-b.height)/2).toFixed(2);render();}
 $('center').onclick=centreDrawing;
@@ -154,11 +154,11 @@ function paintRun(){
   node('line',{x1:s.from[0],y1:s.from[1],x2:s.to[0],y2:s.to[1],stroke:uncertain?'#b47c22':s.bridge?'#00877f':s.travel?'#82907d':s.operation==='cut'?'#d64036':'#304cdd','stroke-width':s.travel?.6:1.5,'stroke-dasharray':s.travel?'2 2':active?'3 1':'none',class:active&&!uncertain?'live-path':'','vector-effect':'non-scaling-stroke'},art);
  }
  paintOperationProgress(liveRun.job,liveRun.completed,liveRun.outstanding||[]);
- const total=operationCount(liveRun.job),completed=liveRun.job.steps.slice(0,liveRun.completed+1).filter(s=>/^(Cut|Crease) /.test(s.label)).length;
+ const total=operationCount(liveRun.job),completed=liveRun.job.steps.slice(0,liveRun.completed+1).filter(s=>/^(Cut|Crease|Draw) /.test(s.label)).length;
  $('live-note').textContent=`${completed} of ${total} operations confirmed complete. `+(liveRun.phase==='failed'?'The amber path was not confirmed complete.':liveRun.phase==='complete'?'All operations completed.':liveRun.outstanding?.length>1?'Highlighted paths are the outstanding batch; the exact active operation is unknown.':'The animated path is active; exact tool position is not reported.');
 }
 function paintOperationProgress(current,completed,outstanding=[],fraction=0,active=-1){
- const operations=current.steps.map((s,index)=>({index,operation:/^(Cut|Crease) /.exec(s.label)?.[1]})).filter(s=>s.operation),total=operations.length;
+ const operations=current.steps.map((s,index)=>({index,operation:/^(Cut|Crease|Draw) /.exec(s.label)?.[1]})).filter(s=>s.operation),total=operations.length;
  const done=operations.filter(s=>s.index<=completed).length,buffered=operations.filter(s=>s.index>completed&&outstanding.includes(s.index)).length;
  const shown=done+(operations.some(s=>s.index===active)?Math.max(0,Math.min(1,fraction)):0);
  $('confirmed-progress').style.width=`${total?shown/total*100:0}%`;$('buffered-progress').style.width=`${total?(done+buffered)/total*100:0}%`;
@@ -182,7 +182,7 @@ function preparePreview(){
  node('circle',{id:'preview-marker',r:2,fill:'#1d352a',stroke:'#fff','stroke-width':.5},$('preview-art'));
  const travel=segments.filter(s=>s.travel).reduce((n,s)=>n+Math.hypot(s.to[0]-s.from[0],s.to[1]-s.from[1]),0);const total=job?operationCount(job):0,enabled=job&&Object.values(optimisationSettings(job.options)).some(Boolean),before=enabled?operationCount(compileJob(drawing,{...options(),optimisations:Object.fromEntries(OPTIMISATIONS.map(k=>[k,false]))},preset())):total;
  $('preview-count').textContent=enabled?`${total} operations · ${before} before optimisation`:`${total} operations`;
- $('bridge-stats').textContent=job?.bridges.length?`${job.bridges.length} cut-line connections · ${job.bridges.reduce((n,b)=>n+b.length,0).toFixed(1)} mm extra creasing per pass (teal).`:job?.bridgeLimited?'Cut-line joining skipped: this drawing exceeds the analysis limit.':job&&optimisationSettings(job.options).creaseBridges&&job.options.order==='crease-first'?'No short cut-line connections found.':'';
+ $('bridge-stats').textContent=job?.bridges.length?`${job.bridges.length} cut-line connections · ${job.bridges.reduce((n,b)=>n+b.length,0).toFixed(1)} mm extra creasing per pass (teal).`:job?.bridgeLimited?'Cut-line joining skipped: this drawing exceeds the analysis limit.':job&&job.options.blueTool!=='pen'&&optimisationSettings(job.options).creaseBridges&&job.options.order==='crease-first'?'No short cut-line connections found.':'';
 
  $('preview-stats').textContent=`Each uninterrupted tool-down path counts as one operation, including joined repeat crease passes. ${travel.toFixed(0)} mm travel. Step buttons move one operation; rewind and fast forward play at 4×. Animation is illustrative, not an estimated run time.`;
  paintBridges(job);paintPreview();
@@ -199,7 +199,7 @@ function paintPreview(){
   if(line.getAttribute('y2')!==String(end[1]))line.setAttribute('y2',end[1]);
  }
  const marker=$('preview-marker');if(marker){marker.setAttribute('cx',state.point[0]);marker.setAttribute('cy',state.point[1]);}
- const s=segments[state.index],steps=[...new Set(segments.filter(s=>/^(Cut|Crease) /.test(s.label)).map(s=>s.stepIndex))],operation=steps.indexOf(s?.stepIndex)+1;
+ const s=segments[state.index],steps=[...new Set(segments.filter(s=>/^(Cut|Crease|Draw) /.test(s.label)).map(s=>s.stepIndex))],operation=steps.indexOf(s?.stepIndex)+1;
  const mode=previewRate<0?'Rewinding · ':previewRate>200?'Fast forward · ':'';
  $('preview-status').textContent=timeline.position===0?'Ready to preview':timeline.position===timeline.total?'Preview complete':`${mode}${operation?'Operation '+operation+' of '+steps.length+' · ':''}${s?.travel?'Travel · ':''}${s?.label||''}`;
  $('back-preview').disabled=timeline.position<=0;$('rewind-preview').disabled=timeline.position<=0;

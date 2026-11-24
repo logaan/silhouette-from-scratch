@@ -13,3 +13,8 @@ crease:
   force: 33
   speed: 30
   passes: 2
+pen:
+  tool: 2
+  force: 1
+  speed: 2
+  passes: 1

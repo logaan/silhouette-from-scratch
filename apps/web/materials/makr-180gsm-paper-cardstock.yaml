@@ -10,9 +10,9 @@ cut:
   passes: 1
 crease:
   tool: 2
-  force: 33
+  force: 22
   speed: 30
-  passes: 2
+  passes: 3
 pen:
   tool: 2
   force: 1

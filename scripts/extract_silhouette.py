@@ -33,10 +33,10 @@ def decode(rows):
     return commands, queries, pending.hex()
 
 
-def binary_deltas(raw):
+def binary_coordinates(raw):
     mode = raw[:3]
     width, span, bias = {b'BE1': (2,224,112), b'BE2': (3,3352,1676),
-                         b'BE3': (5,750964,375482)}[mode]
+                         b'BE3': (5,750964,375482), b'BD3': (5,750964,375482)}[mode]
     data = raw[3:]
     if len(data) % width or any(b < 32 for b in data):
         raise ValueError('Invalid binary coordinate payload')
@@ -58,13 +58,16 @@ def interpret(commands):
             settings.append({'setting': SETTING[match[1]], 'value': int(match[2]),
                              'tool': int(match[3]) if match[3] else None,
                              'frame': cmd['first_frame'], 'command': s})
-        if s.startswith(('BE1', 'BE2', 'BE3')):
+        if s.startswith(('BE1', 'BE2', 'BE3', 'BD3')):
             try:
-                deltas = list(binary_deltas(bytes.fromhex(cmd['hex'])))
+                coordinates = list(binary_coordinates(bytes.fromhex(cmd['hex'])))
                 if not current:
                     raise ValueError('Binary draw without known position')
-                for dy, dx in deltas:
-                    current.append([current[-1][0]+dx, current[-1][1]+dy])
+                for x, y in coordinates:
+                    if s.startswith('BD3'):
+                        current.append([x, y])
+                    else:
+                        current.append([current[-1][0]+x, current[-1][1]+y])
             except (ValueError, KeyError):
                 finish()
                 unsupported.append(s)
@@ -84,7 +87,7 @@ def interpret(commands):
                 current.extend(pts)
             else:
                 unsupported.append(s)
-        elif s.startswith(('BE', 'BZ', 'E', 'W', '/', '&', 'SO', 'O')):
+        elif s.startswith(('BD', 'BE', 'BZ', 'E', 'W', '/', '&', 'SO', 'O')):
 
             finish()
             unsupported.append(s)
@@ -248,7 +251,7 @@ def main():
                 'BLE ATT writes/commands only; USB and Classic Bluetooth are unsupported.',
                 'Connection-handle reuse is not separated: use short single-connection captures.',
                 'Missing setup, packet loss, unsupported commands or transforms can make geometry incomplete.',
-                'Coordinates assume 20 units/mm and wire order y,x. Settings are inferred protocol values.',
+                'Coordinates assume 20 units/mm, with ASCII motion in y,x order and decoded binary pairs in x,y order. Settings are inferred protocol values.',
                 'Pass counts describe exact repeated paths; they do not prove a UI setting or successful physical cuts.'],
             'candidates': candidates}
         args.output.mkdir(parents=True, exist_ok=False)

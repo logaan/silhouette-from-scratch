@@ -1,5 +1,5 @@
 import unittest
-from extract_silhouette import decode, extract, interpret, summarize_jobs, device_responses, binary_deltas
+from extract_silhouette import decode, extract, interpret, summarize_jobs, device_responses, binary_coordinates
 
 
 def row(frame, value, attribute='0x0020', connection='0x001'):
@@ -53,14 +53,24 @@ class ExtractionTests(unittest.TestCase):
         self.assertEqual(job['observed_passes'], 1)
         self.assertEqual(len(job['unique_pass_paths']), 2)
 
+    def test_absolute_binary_draw_followed_by_relative_draw(self):
+        x, y = 1520, 35
+        value = (x + 375482) * 750964 + y + 375482
+        packed = bytes(32 + value // 224**i % 224 for i in range(5))
+        cmds, _, _ = decode([row(1, b'M80,70\x03BD3' + packed[:2]),
+                              row(2, packed[2:] + b'\x03BE1\x91\x90\x03')])
+        _, paths, errors = interpret(cmds)
+        self.assertEqual(errors, [])
+        self.assertEqual(paths[0]['points_xy_units'], [[70,80], [1520,35], [1520,36]])
+
     def test_binary_movement_and_bad_payload(self):
-        self.assertEqual(list(binary_deltas(bytes.fromhex('4245319190'))), [(0,1)])
-        self.assertEqual(list(binary_deltas(bytes.fromhex('4245323cff8f'))), [(0,-112)])
+        self.assertEqual(list(binary_coordinates(bytes.fromhex('4245319190'))), [(0,1)])
+        self.assertEqual(list(binary_coordinates(bytes.fromhex('4245323cff8f'))), [(0,-112)])
         with self.assertRaises(ValueError):
-            list(binary_deltas(b'BE2xx'))
+            list(binary_coordinates(b'BE2xx'))
         cmds, _, _ = decode([row(1, b'M10,20\x03BE1\x91'), row(2,b'\x90\x03')])
         _, paths, errors = interpret(cmds)
-        self.assertEqual(paths[0]['points_xy_units'], [[20,10],[21,10]])
+        self.assertEqual(paths[0]['points_xy_units'], [[20,10],[20,11]])
         self.assertEqual(errors, [])
 
 

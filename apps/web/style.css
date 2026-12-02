@@ -18,3 +18,8 @@
 .dxf-export{margin-top:22px;padding-top:20px;border-top:1px solid #e1e8de}.dxf-export .caption{margin-top:12px}
 
 #canvas-playback{padding:22px 20px;background:#fff;border-top:1px solid #dce6d5}#operation-progress{position:relative;width:100%;height:12px;background:#e6ece3;border-radius:6px;margin:4px 0 16px}#confirmed-progress,#buffered-progress{position:absolute;inset:0 auto 0 0;border-radius:6px;pointer-events:none}#buffered-progress{background:#e4bd72}#confirmed-progress{background:#28543f}#tool-markers{position:absolute;inset:0}.tool-marker{position:absolute;top:-6px;transform:translateX(-50%);color:#243b32;font-size:17px;text-shadow:0 0 3px white}#canvas-playback .playback-card{padding:20px 0 0}#canvas-playback .playback-controls{display:flex;justify-content:center;gap:12px}#canvas-playback .transport-button{width:44px}#run-playback{margin-top:20px}#run-playback .activity-actions{margin-bottom:0}.activity>#save-log{margin:20px 0}
+
+.operation-selection{display:flex;gap:18px;flex-wrap:wrap;border:0;border-bottom:1px solid #d9e3da;margin:0 0 18px;padding:0 0 12px}
+.operation-selection legend{padding:0;margin-bottom:6px;font-weight:600}
+.operation-selection .check{align-items:center;min-height:36px;cursor:pointer}
+.operation-selection input{margin:0}

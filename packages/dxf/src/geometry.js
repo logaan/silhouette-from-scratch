@@ -1,3 +1,4 @@
+import {splinePoints} from './spline.js';
 import DxfParser from 'dxf-parser';
 export const RED = 0xff0000, BLUE = 0x0000ff;
 const finite = n => typeof n === 'number' && Number.isFinite(n);
@@ -37,7 +38,7 @@ function entityPoints(e){
   }
 }
 function rawMetadata(text){
- const lines=text.split(/\r?\n/), records=[];let rec=null;
+ const lines=text.split(/\r\n|\r|\n/), records=[];let rec=null;
  for(let i=0;i+1<lines.length;i+=2){const code=Number(lines[i].trim()),value=lines[i+1].trim();if(code===0){rec={type:value,tags:{}};records.push(rec);}else if(rec)rec.tags[code]=value;}
  return records;
 }
@@ -67,7 +68,8 @@ export function parseDXF(text,unitOverride=null){
   }
   const operation=rgb===RED?'cut':rgb===BLUE?'crease':'ignored';
   let pts;
-  try{pts=entityPoints(e).map(transform).map(([x,y])=>[x*factor,y*factor]);}
+  const toMillimetres=point=>{const [x,y]=transform(point);return [x*factor,y*factor];};
+  try{pts=e.type==='SPLINE'?splinePoints(e,toMillimetres,raw[41]!==undefined):entityPoints(e).map(toMillimetres);}
   catch(err){if(operation!=='ignored')throw err;counts.ignored++;return;}
   if(pts.length<2){if(operation!=='ignored')throw Error('Empty drawing entity');counts.ignored++;return;}
   vertices+=pts.length;if(vertices>200000)throw Error('Drawing exceeds 200,000 vertices');

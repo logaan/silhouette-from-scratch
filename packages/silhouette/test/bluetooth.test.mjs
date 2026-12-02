@@ -50,3 +50,50 @@ test('disconnect during a pause fails the job and cannot send remaining steps',a
  });
  const rejected=assert.rejects(running,/Connection closed/);await reached;c.disconnect();await rejected;c.resume();assert.equal(writes,1);assert.equal(c.busy,false);
 });
+
+test('status 3 holds a sent cut batch through an app pause without replay',async()=>{
+ const c=new CameoBluetooth();c.connected=true;c.simulated=true;c.batchLimit='tool';
+ const statuses=['0','0','3','3','1','0','0','0','0','0','0'];
+ c.query=async bytes=>{assert.deepEqual([...bytes],[27,5]);assert(statuses.length);return statuses.shift();};
+ const ready=c.ready.bind(c);
+ c.ready=(...args)=>{c.pollClock={wait:async()=>{},close(){}};return ready(...args);};
+ const writes=[];
+ c.send=async bytes=>writes.push(new TextDecoder().decode(bytes));
+ const steps=['Cut 1','Cut 2','Return to origin'].map((label,i)=>({label,commands:['M'+i+',0'],wait:true}));
+ let reached;
+ const held=new Promise(resolve=>{reached=resolve;});
+ const run=c.run({steps},(p,l,d)=>{
+  if(d.phase==='waiting'&&d.outstanding.length===2&&c.log.every(e=>e.type!=='pause-requested'))c.pause();
+  if(d.phase==='device-paused'){
+   assert.deepEqual(d.outstanding,[0,1]);assert.equal(writes.length,2);
+   assert(!c.log.some(e=>e.type==='step-complete'));assert(c.busy);
+  }
+  if(d.phase==='paused')reached();
+ });
+ await held;
+ assert.deepEqual(writes,['M0,0\x03','M1,0\x03']);
+ c.resume();await run;
+ assert.deepEqual(writes,['M0,0\x03','M1,0\x03','M2,0\x03']);
+ assert.equal(statuses.length,0);
+ for(const type of ['pause-requested','device-paused','device-pause-cleared','resume-requested','job-complete'])
+  assert.equal(c.log.filter(e=>e.type===type).length,1,type);
+});
+
+test('a long device pause suspends the readiness deadline and resets consecutive ready replies',async t=>{
+ t.mock.timers.enable({apis:['Date'],now:100});
+ const c=new CameoBluetooth(),statuses=['0','3','3','0','0'],transitions=[];
+ c.query=async()=>statuses.shift();
+ c.pollClock={wait:async()=>{t.mock.timers.tick(statuses.length===3?10000:1);}};
+ await c.ready(100,state=>transitions.push(state));
+ assert.deepEqual(transitions,[true,false]);assert.deepEqual(statuses,[]);
+});
+
+test('paused preflight sends no job and loss of connection during a device pause stays terminal',async()=>{
+ const c=new CameoBluetooth();c.connected=true;c.simulated=true;c.query=async()=>'3';
+ let writes=0;c.send=async()=>writes++;
+ await assert.rejects(c.run({steps:[]}),/reports paused/);assert.equal(writes,0);
+ const statuses=['0','0','3'];c.query=async()=>{if(statuses.length)return statuses.shift();throw Error('Cameo disconnected');};
+ const job={steps:[{label:'Cut 1',commands:['D1,2'],wait:true},{label:'Cut 2',commands:['D1,3'],wait:true}]};
+ await assert.rejects(c.run(job),/disconnected/);assert.equal(writes,1);
+ assert(!c.log.some(e=>e.type==='step-complete'));
+});

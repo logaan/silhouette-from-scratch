@@ -55,13 +55,19 @@ export class CameoBluetooth{
   response.catch(()=>{});
   try{await this.send(data);return await response;}finally{clearTimeout(timer);this.pending=null;response.catch(()=>{});}
  }
- async ready(timeout=120000){
-  const start=Date.now();let readyCount=0;
-  while(Date.now()-start<timeout){
+ async ready(timeout=120000,onDevicePause){
+  let deadline=Date.now()+timeout,pausedAt=null,readyCount=0;
+  while(pausedAt!==null||Date.now()<deadline){
    if(this.stopped)throw Error('Sending stopped');
    const status=await this.query(new Uint8Array([27,5]));
-   if(status==='2')throw Error('Load the mat in the Cameo before running this job');
-   if(!['0','1'].includes(status))throw Error(`Unexpected cutter status: ${status}`);
+   if(status==='2')throw Error(onDevicePause?'Cameo reports the mat is unloaded.':'Load the mat in the Cameo before running this job');
+   if(status==='3'){
+    if(!onDevicePause)throw Error('Cameo reports paused. Resolve the current job on the machine before starting another.');
+    if(pausedAt===null){pausedAt=Date.now();onDevicePause(true);}
+   }else{
+    if(status!=='0'&&status!=='1')throw Error(`Unexpected cutter status: ${status}`);
+    if(pausedAt!==null){deadline+=Date.now()-pausedAt;pausedAt=null;onDevicePause(false);}
+   }
    readyCount=status==='0'?readyCount+1:0;if(readyCount>=2)return;
    await (this.pollClock?.wait(350)??delay(350));
   }throw Error('Cameo did not become ready in time. Check the machine; the job will not resume automatically.');
@@ -70,10 +76,18 @@ export class CameoBluetooth{
   if(this.busy)throw Error('A job is already running');if(!this.connected)throw Error('Connect the Cameo first');
   this.busy=true;this.stopped=false;this.transmission.resume();
   const event=jobActivity(job,this.log,this.simulated?'dry-run':'hardware');let active=-1,outstanding=[],completed=-1,batchId=0;this.pollClock=this.simulated?null:new PollClock(mode=>event('polling-timer',{mode}));
+  this.activity=event;
+  const devicePause=paused=>{
+   if(paused)this.transmission.pause();
+   event(paused?'device-paused':'device-pause-cleared',{stepIndex:active,outstanding:[...outstanding]});
+   const label=paused?'The Cameo reports paused. Check alignment and the machine’s display.':'Waiting for the Cameo to confirm readiness.';
+   onProgress((completed+1)/job.steps.length,label,{phase:paused?'device-paused':'waiting',stepIndex:active,outstanding:[...outstanding]});
+  };
   try{event('transport-settings',{writeBytes:this.simulated?null:WRITE_BYTES,acknowledged:true});await this.ready(10000);event('initial-ready');
    for(let i=0;i<job.steps.length;){
-    const resumed=await this.transmission.wait(()=>{event('sending-paused',{stepIndex:i});onProgress(i/job.steps.length,'Sending paused.',{phase:'paused',stepIndex:completed,outstanding:[]});});
-    if(resumed){event('sending-resumed',{stepIndex:i});await this.ready();}
+    while(await this.transmission.wait(()=>{event('sending-paused',{stepIndex:i});onProgress(i/job.steps.length,'Sending paused.',{phase:'paused',stepIndex:completed,outstanding:[]});})){
+     event('sending-resumed',{stepIndex:i});await this.ready(120000,devicePause);
+    }
     if(this.stopped||!this.connected)throw Error('Connection closed. Start a new job.');
     const batch=operationBatch(job,i,this.batchLimit,this.batchBytes),batchStart=performance.now(),sentAt=new Map();batchId++;outstanding=[];
     event('batch-start',{batchId,indices:batch.indices,bytes:batch.bytes,operation:batch.operation,mode:this.batchLimit==='tool'?'tool-phase':'bounded',limit:this.batchLimit||1,byteLimit:this.batchLimit==='tool'?null:this.batchBytes||4096});
@@ -86,17 +100,23 @@ export class CameoBluetooth{
     }
     const waiting=performance.now(),readyTimeoutMs=Math.min(1_200_000,120_000*outstanding.length);event('batch-sent',{batchId,indices:[...outstanding],send_ms:waiting-batchStart,readyTimeoutMs});
     onProgress((completed+1)/job.steps.length,outstanding.length>1?`Waiting for ${outstanding.length} queued operations`:job.steps[active].label,{phase:'waiting',stepIndex:active,outstanding:[...outstanding]});
-    if(outstanding.some(index=>job.steps[index].wait))await this.ready(readyTimeoutMs);
+    if(outstanding.some(index=>job.steps[index].wait))await this.ready(readyTimeoutMs,devicePause);
     const finished=performance.now();event('batch-complete',{batchId,indices:[...outstanding],wait_ms:finished-waiting,duration_ms:finished-batchStart,completion:'ready-after-batch'});
     const confirmed=[...outstanding];outstanding=[];
     for(const index of confirmed){completed=index;event('step-complete',{stepIndex:index,batchId,wait_ms:finished-waiting,duration_ms:finished-sentAt.get(index),completion:confirmed.length>1?'batch-ready':'ready'});onProgress((index+1)/job.steps.length,job.steps[index].label,{phase:'completed',stepIndex:index,outstanding:[]});}
     i=active+1;
    }
    event('job-complete');onProgress(1,this.simulated?'Dry run complete — no commands sent to hardware':'Complete — device reports ready',{phase:'complete'});
-  }catch(error){event('job-failed',{stepIndex:active,message:error.message,outstanding});onProgress((completed+1)/job.steps.length,error.message,{phase:'failed',stepIndex:active,outstanding});throw error;}finally{this.pollClock?.close();this.pollClock=null;this.busy=false;this.transmission.resume();}
+  }catch(error){event('job-failed',{stepIndex:active,message:error.message,outstanding});onProgress((completed+1)/job.steps.length,error.message,{phase:'failed',stepIndex:active,outstanding});throw error;}finally{this.activity=null;this.pollClock?.close();this.pollClock=null;this.busy=false;this.transmission.resume();}
  }
- pause(){if(this.busy)this.transmission.pause();}
- resume(){this.transmission.resume();}
+ pause(){
+  if(!this.busy||this.transmission.requested)return;
+  this.transmission.pause();this.activity?.('pause-requested');
+ }
+ resume(){
+  if(!this.transmission.requested)return;
+  this.transmission.resume();this.activity?.('resume-requested');
+ }
  stop(){this.transmission.cancel();this.stopped=true;this.pending?.reject(Error('Sending stopped'));}
  disconnect(){this.stop();this.device?.gatt?.disconnect();this.connected=false;}
 }

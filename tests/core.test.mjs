@@ -1,3 +1,4 @@
+import {DryRunCameo} from '@cut-and-crease/silhouette';
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';
 import {parseDXF,positioned,bounds,RED,BLUE} from '@cut-and-crease/dxf';import {compileJob,prepareJobPreview,previewSegments} from '@cut-and-crease/dxf';import {parse} from 'yaml';
 const example=fs.readFileSync('test-files/colour-protocol-test-70mm.dxf','utf8'),drawing=parseDXF(example);
@@ -16,10 +17,17 @@ test('rotation preserves dimensions and wire coordinates stay inside sheet',()=>
 test('bulge polylines are flattened instead of straightened',()=>{const d=parseDXF(tiny('0\nLWPOLYLINE\n5\nA\n62\n1\n90\n2\n70\n0\n10\n0\n20\n0\n42\n1\n10\n10\n20\n0\n'));assert(d.paths[0].points.length>10);assert(d.height>4.9);});
 test('unsupported red text fails instead of silently omitting',()=>{assert.throws(()=>parseDXF(tiny('0\nTEXT\n5\nA\n62\n1\n10\n0\n20\n0\n40\n10\n1\nHello\n')),/unsupported/i);});
 test('generated paths round trip through commands with only 0.05 mm quantization',()=>{const j=compileJob(drawing,options,material);const actual=j.steps.filter(s=>s.label.startsWith('Cut ')).map(s=>s.commands.map(c=>{const[y,x]=c.slice(1).split(',').map(Number);return[x/20,y/20];}));const expected=j.paths.filter(p=>p.operation==='cut');assert.equal(actual.length,expected.length);for(let i=0;i<actual.length;i++)for(const p of actual[i])assert(expected[i].points.some(q=>Math.hypot(q[0]-p[0],q[1]-p[1])<0.036));});
+function cubicSpline(handle,colour,controls,closed=false){
+ const spans=(controls.length-1)/3;
+ const knots=[0,0,0,0];
+ for(let span=1;span<spans;span++)knots.push(span,span,span);
+ knots.push(spans,spans,spans,spans);
+ return ['0','SPLINE',5,handle,62,colour,70,closed?11:8,71,3,
+  ...knots.flatMap(knot=>[40,knot]),...controls.flatMap(([x,y])=>[10,x,20,y])].join('\n')+'\n';
+}
 test('mixed CR and CRLF exports preserve cubic Bézier spans and exact colours',()=>{
- const knots=[0,0,0,0,1,1,1,2,2,2,2];
  const controls=[[0,0],[0,10],[10,10],[10,0],[10,-10],[0,-10],[0,0]];
- const spline='0\nSPLINE\n5\nA\n62\n5\n70\n11\n71\n3\n'+knots.map(k=>'40\n'+k+'\n').join('')+controls.map(([x,y])=>'10\n'+x+'\n20\n'+y+'\n').join('');
+ const spline=cubicSpline('A',5,controls,true);
  const source=tiny(spline+line('B',1,'420\n15863053\n')).replaceAll('\n','\r').replace('A\r','A\r\n');
  const d=parseDXF(source);
  assert.deepEqual(d.counts,{cut:0,crease:1,ignored:1});
@@ -45,4 +53,33 @@ test('edge geometry previews at its true placement and requires clearance to run
  const job=compileJob(drawing,options,material);
  assert.deepEqual(valid.runnableJob,job);
  assert.deepEqual(valid.segments,previewSegments(job));
+});
+
+test('red spline cuts join, route and repeat through the normal buffered cut phase',async()=>{
+ const loop=cubicSpline('A',1,[[90,0],[90,10],[75,10],[75,0],[75,-10],[90,-10],[90,0]],true);
+ const curve=cubicSpline('B',1,[[25,10],[20,15],[15,15],[10,10]]);
+ const drawing=parseDXF(tiny(loop+curve+line('C',1)));
+ const preset={...material,cut:{...material.cut,passes:2}};
+ const original=compileJob(drawing,options,preset);
+ const preview=prepareJobPreview(drawing,{...options,optimisations:{join:true,reorder:true,collinear:true,reversePasses:true,batching:true}},preset);
+ const job=preview.runnableJob;
+ assert.equal(original.operations[0].pathCount,3);
+ assert.equal(job.operations[0].pathCount,2);
+ const cuts=segments=>segments.filter(s=>!s.travel).map(s=>[s.from.join(','),s.to.join(',')].sort().join('|')).sort();
+ const travel=segments=>segments.filter(s=>s.travel).reduce((mm,s)=>mm+Math.hypot(s.to[0]-s.from[0],s.to[1]-s.from[1]),0);
+ const baseline=previewSegments(original);
+ assert.deepEqual(cuts(preview.segments),cuts(baseline));
+ assert(travel(preview.segments)<travel(baseline));
+ const steps=job.steps.filter(step=>step.sourceOperation==='cut');
+ assert.equal(steps.length,4);
+ assert(steps.every(step=>step.commands.filter(c=>c.startsWith('M')).length===1));
+ assert.deepEqual(steps[0].commands.map(c=>c.slice(1)).reverse(),steps[1].commands.map(c=>c.slice(1)));
+ const device=new DryRunCameo();
+ await device.connect();
+ device.batchLimit='tool';
+ await device.run(job);
+ const batches=device.log.filter(e=>e.type==='batch-start'&&e.operation==='cut');
+ assert.equal(batches.length,1);
+ assert.equal(batches[0].indices.length,steps.length);
+ device.disconnect();
 });

@@ -137,7 +137,7 @@ IDs must be unique within each folder.
 
 ## DXF support
 
-Supports lines, polylines with bulges, circles, arcs, ellipses, 2D cubic Bézier splines, and nested block inserts. Indexed, true, ByLayer, and ByBlock colours are resolved. Hidden and frozen layers are ignored.
+Supports lines, polylines with bulges, circles, arcs, ellipses, 2D cubic Bézier splines, and nested block inserts. Splines are flattened before routing. Their paths use the same endpoint joining, closed-path entry selection, repeat-pass ordering and tool buffering as other geometry. Indexed, true, ByLayer, and ByBlock colours are resolved. Hidden and frozen layers are ignored.
 
 Convert text, other spline types, array inserts, and 3D geometry to ordinary 2D paths before importing. Unsupported cut/crease geometry produces an error. The job preview can show paths that reach the material edges. Running requires all cut and crease paths to sit at least 3 mm inside the sheet. Imports are limited to 10 MB and 200,000 vertices. Unitless files require selecting millimetres or inches when importing.
 

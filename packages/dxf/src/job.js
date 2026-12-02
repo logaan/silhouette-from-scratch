@@ -23,8 +23,10 @@ function buildJob(drawing,options,preset,preview){
  const {sheetWidth, sheetHeight}=options;
  if(![sheetWidth,sheetHeight].every(n=>Number.isFinite(n)&&n>0))throw Error('Invalid material size');
  if(sheetWidth>mat.width+0.001||sheetHeight>mat.height+0.001)throw Error('The material does not fit this mat. Rotate the sheet or choose the larger mat.');
- const paths=positioned(drawing,options),active=paths.filter(p=>p.operation==='cut'||p.operation==='crease');
- if(!active.length)throw Error('No red or blue paths to run');
+ const enabled=options.enabledOperations===undefined?['cut','crease']:options.enabledOperations;
+ if(!Array.isArray(enabled)||enabled.some(op=>op!=='cut'&&op!=='crease'))throw Error('Invalid operation selection');
+ const paths=positioned(drawing,options),active=paths.filter(path=>enabled.includes(path.operation));
+ if(!active.length)throw Error('Select at least one operation with paths in this drawing.');
  const b=bounds(active),margin=3;
  const outsideMargin=b.minX<margin||b.minY<margin||b.maxX>sheetWidth-margin||b.maxY>sheetHeight-margin;
  const placementError=outsideMargin?'Keep cut and crease paths at least 3 mm inside the material edges.':'';

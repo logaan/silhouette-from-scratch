@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';
-import {parseDXF,positioned,bounds,RED,BLUE} from '@cut-and-crease/dxf';import {compileJob} from '@cut-and-crease/dxf';import {parse} from 'yaml';
+import {parseDXF,positioned,bounds,RED,BLUE} from '@cut-and-crease/dxf';import {compileJob,prepareJobPreview,previewSegments} from '@cut-and-crease/dxf';import {parse} from 'yaml';
 const example=fs.readFileSync('test-files/colour-protocol-test-70mm.dxf','utf8'),drawing=parseDXF(example);
 const material=parse(fs.readFileSync('apps/web/materials/quill-100gsm-tracing-paper.yaml','utf8'));
 const options={mat:'12x12',sheetWidth:210,sheetHeight:297,x:10,y:10,rotation:0,order:'crease-first'};
@@ -16,3 +16,33 @@ test('rotation preserves dimensions and wire coordinates stay inside sheet',()=>
 test('bulge polylines are flattened instead of straightened',()=>{const d=parseDXF(tiny('0\nLWPOLYLINE\n5\nA\n62\n1\n90\n2\n70\n0\n10\n0\n20\n0\n42\n1\n10\n10\n20\n0\n'));assert(d.paths[0].points.length>10);assert(d.height>4.9);});
 test('unsupported red text fails instead of silently omitting',()=>{assert.throws(()=>parseDXF(tiny('0\nTEXT\n5\nA\n62\n1\n10\n0\n20\n0\n40\n10\n1\nHello\n')),/unsupported/i);});
 test('generated paths round trip through commands with only 0.05 mm quantization',()=>{const j=compileJob(drawing,options,material);const actual=j.steps.filter(s=>s.label.startsWith('Cut ')).map(s=>s.commands.map(c=>{const[y,x]=c.slice(1).split(',').map(Number);return[x/20,y/20];}));const expected=j.paths.filter(p=>p.operation==='cut');assert.equal(actual.length,expected.length);for(let i=0;i<actual.length;i++)for(const p of actual[i])assert(expected[i].points.some(q=>Math.hypot(q[0]-p[0],q[1]-p[1])<0.036));});
+test('mixed CR and CRLF exports preserve cubic Bézier spans and exact colours',()=>{
+ const knots=[0,0,0,0,1,1,1,2,2,2,2];
+ const controls=[[0,0],[0,10],[10,10],[10,0],[10,-10],[0,-10],[0,0]];
+ const spline='0\nSPLINE\n5\nA\n62\n5\n70\n11\n71\n3\n'+knots.map(k=>'40\n'+k+'\n').join('')+controls.map(([x,y])=>'10\n'+x+'\n20\n'+y+'\n').join('');
+ const source=tiny(spline+line('B',1,'420\n15863053\n')).replaceAll('\n','\r').replace('A\r','A\r\n');
+ const d=parseDXF(source);
+ assert.deepEqual(d.counts,{cut:0,crease:1,ignored:1});
+ const points=d.paths[0].points;
+ assert.deepEqual(points[0],points.at(-1));
+ assert(points.length>8);
+ assert(points.some(([x,y])=>x===5&&y===2.5));
+ assert(points.some(([x,y])=>x===5&&y===17.5));
+ for(const bad of [spline.replace('71\n3','71\n2'),spline.replace('40\n1','40\n0.5'),spline+'41\n0.5\n',spline+'30\n1\n']){
+  assert.throws(()=>parseDXF(tiny(bad)),/Unsupported SPLINE/);
+ }
+});
+
+test('edge geometry previews at its true placement and requires clearance to run',()=>{
+ const edge={...options,x:200};
+ const preview=prepareJobPreview(drawing,edge,material);
+ assert.match(preview.placementError,/3 mm/);
+ assert.equal(preview.runnableJob,null);
+ assert(preview.steps.every(step=>!step.commands));
+ assert(preview.segments.length>0);
+ assert.throws(()=>compileJob(drawing,edge,material),/3 mm/);
+ const valid=prepareJobPreview(drawing,options,material);
+ const job=compileJob(drawing,options,material);
+ assert.deepEqual(valid.runnableJob,job);
+ assert.deepEqual(valid.segments,previewSegments(job));
+});

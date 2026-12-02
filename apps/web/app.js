@@ -7,11 +7,11 @@ import {previewSegments} from '@cut-and-crease/dxf';
 import {RISK_KEY,acknowledgementState,acknowledge} from './acknowledgement.js';
 import {panView,zoomView} from './viewport.js';
 import {parseDXF,positioned,bounds} from '@cut-and-crease/dxf';
-import {compileJob,MATS,OPTIMISATIONS,optimisationSettings,operationCount} from '@cut-and-crease/dxf';
+import {prepareJobPreview,MATS,optimisationSettings,operationCount} from '@cut-and-crease/dxf';
 import {CameoBluetooth} from '@cut-and-crease/silhouette';
 const $=id=>document.getElementById(id),NS='http://www.w3.org/2000/svg';
 let view=null,viewMat=null;
-let config,drawing=null,job=null,reviewed=null,rawText='',busy=false,hasRun=false,liveRun=null;
+let config,drawing=null,job=null,reviewed=null,rawText='',importError='',busy=false,hasRun=false,liveRun=null;
 let dryRun=isDryRun(),connecting=false;
 const connectionChanged=state=>{$('connection').textContent=state;$('connect').textContent=dryRun?'Connect real Cameo ↗':device.connected?'Disconnect':'Connect Cameo ↗';updateRun();};
 let device=new (dryRun?DryRunCameo:CameoBluetooth)(connectionChanged);
@@ -36,26 +36,26 @@ function render(){
  $('empty').hidden=!!drawing;$('counts').textContent=drawing?`${drawing.counts.cut} cut · ${drawing.counts.crease} ${pen?'draw':'crease'} · ${drawing.counts.ignored} ignored`:'Pure #FF0000 and #0000FF only.';
  let valid=false;
  try{
-  if(!drawing)throw Error('Import a drawing to prepare a job.');
+  if(!drawing)throw Error(importError||'Import a drawing to prepare a job.');
   const paths=positioned(drawing,o),b=bounds(paths);
   node('rect',{x:b.minX-1,y:b.minY-1,width:b.width+2,height:b.height+2,fill:'transparent',stroke:'#6a997f','stroke-width':.3,'stroke-dasharray':'2 2'},draw);
   for(const p of paths){if(p.operation==='ignored'&&!$('show-ignored').checked)continue;node('polyline',{points:p.points.map(pt=>pt.join(',')).join(' '),fill:'none',stroke:p.operation==='cut'?'#ed3c34':p.operation==='crease'?'#294ff0':'#b3b7af','stroke-width':1.2,'vector-effect':'non-scaling-stroke','stroke-linejoin':'round'},draw);}
   $('dimensions').textContent=`Drawing: ${b.width.toFixed(1)} × ${b.height.toFixed(1)} mm. Drag to position.`;
-  job=compileJob(drawing,o,preset());valid=true;
-  $('validation').textContent=`Fits your material. ${job.operations.map(op=>`${op.pathCount} ${op.operation} paths × ${op.passes} pass${op.passes>1?'es':''}`).join(' · ')}.`;
+  job=prepareJobPreview(drawing,o,preset());valid=!!job.runnableJob;
+  $('validation').textContent=job.placementError||`Fits your material. ${job.operations.map(op=>`${op.pathCount} ${op.operation} paths × ${op.passes} pass${op.passes>1?'es':''}`).join(' · ')}.`;
  }catch(err){$('validation').textContent=err.message;}
- $('validation').classList.toggle('invalid',!!drawing&&!valid);$('review').disabled=!valid||busy;$('download-dxf').disabled=!valid||busy;updateRun();if(screen==='preview'&&job)review();if(screen==='run')paintRun();
+ $('validation').classList.toggle('invalid',!!importError||!!drawing&&!valid);$('review').disabled=!job||busy;$('download-dxf').disabled=!valid||busy;updateRun();if(screen==='preview'&&job)review();if(screen==='run')paintRun();
 }
-async function importText(text,name){try{const parsed=parseDXF(text,$('units').value==='auto'?null:$('units').value);rawText=text;drawing=parsed;$('filename').textContent=name;centreDrawing();}catch(err){drawing=null;rawText=text;$('filename').textContent=name;render();toast(err.message);}}
+async function importText(text,name){importError='';try{const parsed=parseDXF(text,$('units').value==='auto'?null:$('units').value);rawText=text;drawing=parsed;$('filename').textContent=name;centreDrawing();}catch(err){drawing=null;importError=err.message;$('dimensions').textContent='';rawText=text;$('filename').textContent=name;render();toast(err.message);}}
 async function importFile(file){if(screen!=='design'||busy)return;if(!file)return;if(file.size>10_000_000)return toast('File exceeds 10 MB');await importText(await file.text(),file.name);}
 function download(name,data,type='application/json'){const url=URL.createObjectURL(new Blob([data],{type})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
-function review(){if(!job)return;reviewed=structuredClone(job);const content=$('review-content');content.replaceChildren();
+function review(){if(!job)return;if(screen!=='preview'){navigate('preview');return;}reviewed=structuredClone(job.runnableJob);const content=$('review-content');content.replaceChildren();
  const p=document.createElement('p');p.textContent=`${job.material} · ${MATS[job.mat].name} mat · ${job.sheet.width} × ${job.sheet.height} mm material`;content.appendChild(p);
  const table=document.createElement('table'),tr=document.createElement('tr');for(const h of ['Operation','Tool','Force','Speed','Depth','Passes']){const th=document.createElement('th');th.textContent=h;tr.appendChild(th);}table.appendChild(tr);
  for(const op of job.operations){const row=document.createElement('tr');for(const value of [op.operation,`${op.operation==='draw'?'Pen':op.operation==='cut'?'AutoBlade':'Emboss'} · holder ${op.tool}`,op.force,op.speed,op.depth??'—',op.passes]){const td=document.createElement('td');td.textContent=value;row.appendChild(td);}table.appendChild(row);}content.appendChild(table);
  if(job.preparation.enabled){const preparation=document.createElement('p');preparation.textContent=`Before the first operation: feed the mat ${job.preparation.feedMm} mm and return to prepare tracking.`;content.appendChild(preparation);}
  const note=document.createElement('p');note.textContent=`${job.ignored} ignored entities excluded. Placement: ${job.options.x}, ${job.options.y} mm.`;content.appendChild(note);
- $('ready-check').checked=false;updateRun();preparePreview();if(screen!=='preview')navigate('preview');}
+ $('ready-check').checked=false;updateRun();preparePreview();}
 let riskRecord=null;
 function readRisk(){
  try{const raw=localStorage.getItem(RISK_KEY);riskRecord=raw?JSON.parse(raw):null;}catch{}
@@ -73,7 +73,7 @@ window.addEventListener('storage',e=>{if(e.key===RISK_KEY||e.key===null)updateRu
 window.addEventListener('focus',()=>updateRun());
 document.addEventListener('visibilitychange',()=>{if(busy)device.log.push({time:new Date().toISOString(),direction:'event',type:'visibility-change',visibility:document.visibilityState});if(!document.hidden)updateRun();});
 setInterval(()=>{if(screen==='preview')updateRun();},30000);
-function updateRun(){const risk=refreshRisk();$('connect-next').disabled=!device.connected;$('wizard-next').disabled=busy||(screen==='connect'&&!device.connected)||(screen==='design'&&!job);$('run').disabled=!risk.accepted||!reviewed||!device.connected||!$('ready-check').checked||busy;$('run-note').textContent=device.connected?(dryRun?'Dry run only. No commands will be sent to hardware.':'Run sends this reviewed job to the Cameo.'):'Connect the Cameo using Chrome to continue.';}
+function updateRun(){const risk=refreshRisk();$('connect-next').disabled=!device.connected;$('wizard-next').disabled=busy||(screen==='connect'&&!device.connected)||(screen==='design'&&!job);$('run').disabled=!risk.accepted||!reviewed||!device.connected||!$('ready-check').checked||busy;$('run-note').textContent=job?.placementError?job.placementError:device.connected?(dryRun?'Dry run only. No commands will be sent to hardware.':'Run sends this reviewed job to the Cameo.'):'Connect the Cameo using Chrome to continue.';}
 function setBusy(value){busy=value;if(!value){$('resume').hidden=true;$('resume-confirm').hidden=true;$('stop').hidden=false;}for(const el of document.querySelectorAll('main input,main select,main button,#connect'))el.disabled=value;$('stop').disabled=!value;$('reset-view').disabled=false;if(!value){render();$('connect').disabled=false;showScreen('run');}updateRun();}
 async function run(){if(!reviewed||busy||!device.connected||!$('ready-check').checked)return;if(!refreshRisk().accepted){updateRun();return;}const snapshot=reviewed;snapshot.build={commit:document.querySelector('.build-footer a').title,url:document.querySelector('.build-footer a').href};liveRun={job:snapshot,segments:previewSegments(snapshot),completed:-1,active:-1,phase:'starting'};$('run-title').textContent=dryRun?'Simulating your job.':'Your job is in motion.';$('run-description').textContent=dryRun?'The simulated Cameo accepts every command without moving hardware.':'Keep the machine attended while it works.';hasRun=true;navigate('run');setBusy(true);
  try{device.batchLimit=optimisationSettings(snapshot.options).batching?'tool':1;await device.run(snapshot,(p,label,detail={})=>{$('progress-label').textContent=label;liveRun.phase=detail.phase;liveRun.outstanding=detail.outstanding||[];liveRun.active=detail.stepIndex??-1;if(detail.phase==='completed')liveRun.completed=detail.stepIndex;paintRun();});$('run-title').textContent=dryRun?'Dry run complete.':'Your job is complete.';$('run-description').textContent=dryRun?'The full job was accepted by the simulated Cameo. No hardware commands were sent.':'The Cameo reports ready. Your activity log is available below.';}
@@ -87,7 +87,7 @@ $('material').onchange=loadPreset;$('reset').onclick=loadPreset;
 function centreDrawing(){if(!drawing)return;const o=options(),b=bounds(positioned(drawing,{...o,x:0,y:0}));$('x').value=((o.sheetWidth-b.width)/2).toFixed(2);$('y').value=((o.sheetHeight-b.height)/2).toFixed(2);render();}
 $('center').onclick=centreDrawing;
 $('review').onclick=review;$('ready-check').onchange=updateRun;$('run').onclick=run;
-$('download-dxf').onclick=()=>{if(!job||busy)return;try{const stem=$('filename').textContent.replace(/\.dxf$/i,'').replace(/[<>:"/\\|?*]/g,'-').slice(0,100)||'design';download(stem+'-optimised.dxf',exportDXF(job),'application/dxf');}catch(error){toast(error.message);}};
+$('download-dxf').onclick=()=>{if(!job?.runnableJob||busy)return;try{const stem=$('filename').textContent.replace(/\.dxf$/i,'').replace(/[<>:"/\\|?*]/g,'-').slice(0,100)||'design';download(stem+'-optimised.dxf',exportDXF(job.runnableJob),'application/dxf');}catch(error){toast(error.message);}};
 $('save-log').onclick=()=>download('silhouette-activity.json',JSON.stringify({version:2,build:{commit:document.querySelector('.build-footer a').title,url:document.querySelector('.build-footer a').href},mode:dryRun?'dry-run':'hardware',identity:device.identity||null,events:device.log},null,2));
 $('choose-dry-run').onclick=async()=>{if(busy||connecting)return;device.disconnect();dryRun=true;device=new DryRunCameo(connectionChanged);$('dry-run-banner').hidden=false;await device.connect();navigate('material');};
 $('connect').onclick=async()=>{if(busy||connecting)return;if(dryRun){device.disconnect();dryRun=false;device=new CameoBluetooth(connectionChanged);$('dry-run-banner').hidden=true;}if(device.connected){device.disconnect();return;}try{connecting=true;$('choose-dry-run').disabled=true;$('connect').disabled=true;$('connection').textContent='Choosing device…';await device.connect();navigate('material');}catch(err){toast(err.message);$('connection').textContent='Not connected';}finally{connecting=false;$('choose-dry-run').disabled=false;$('connect').disabled=false;updateRun();}};
@@ -129,7 +129,7 @@ function showScreen(next){
  $('connect-next').hidden=screen!=='connect';
  $('wizard-next').hidden=screen!=='material';$('wizard-next').textContent='Arrange design →';
  $('preview-art').replaceChildren();
- if(screen==='preview'){review();preparePreview();}if((screen==='run'||screen==='material'||screen==='design')&&config)render();
+ if(screen==='preview')review();if((screen==='run'||screen==='material'||screen==='design')&&config)render();
  updateRun();
 }
 function navigate(next){showScreen(next);history.pushState({screen},'',`#${screen}`);}
@@ -177,10 +177,10 @@ function updateTransport(){
 }
 function stopPreview(){if(animation!==null)cancelAnimationFrame(animation);animation=null;lastFrame=0;previewRate=0;updateTransport();}
 function preparePreview(){
- stopPreview();segments=job?previewSegments(job):[];timeline=new PreviewTimeline(segments);$('preview-art').replaceChildren();
+ stopPreview();segments=job?.segments||[];timeline=new PreviewTimeline(segments);$('preview-art').replaceChildren();
  previewLines=segments.map(s=>node('line',{x1:s.from[0],y1:s.from[1],x2:s.to[0],y2:s.to[1],stroke:s.bridge?'#00877f':s.travel?'#747b76':s.operation==='cut'?'#a90000':'#001aa9','stroke-width':s.travel?.5:1.5,'stroke-dasharray':s.travel?'2 2':'none',display:'none'},$('preview-art')));
  node('circle',{id:'preview-marker',r:2,fill:'#1d352a',stroke:'#fff','stroke-width':.5},$('preview-art'));
- const travel=segments.filter(s=>s.travel).reduce((n,s)=>n+Math.hypot(s.to[0]-s.from[0],s.to[1]-s.from[1]),0);const total=job?operationCount(job):0,enabled=job&&Object.values(optimisationSettings(job.options)).some(Boolean),before=enabled?operationCount(compileJob(drawing,{...options(),optimisations:Object.fromEntries(OPTIMISATIONS.map(k=>[k,false]))},preset())):total;
+ const travel=segments.filter(s=>s.travel).reduce((n,s)=>n+Math.hypot(s.to[0]-s.from[0],s.to[1]-s.from[1]),0);const total=job?operationCount(job):0,enabled=job&&Object.values(optimisationSettings(job.options)).some(Boolean),before=job?.originalOperationCount??total;
  $('preview-count').textContent=enabled?`${total} operations · ${before} before optimisation`:`${total} operations`;
  $('bridge-stats').textContent=job?.bridges.length?`${job.bridges.length} cut-line connections · ${job.bridges.reduce((n,b)=>n+b.length,0).toFixed(1)} mm extra creasing per pass (teal).`:job?.bridgeLimited?'Cut-line joining skipped: this drawing exceeds the analysis limit.':job&&job.options.blueTool!=='pen'&&optimisationSettings(job.options).creaseBridges&&job.options.order==='crease-first'?'No short cut-line connections found.':'';
 

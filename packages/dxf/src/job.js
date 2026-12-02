@@ -1,5 +1,5 @@
 import {joinCreasesThroughCuts,bridgeEdgeKey} from './crease-bridges.js';
-import {optimisePaths} from './order.js';
+import {optimisePaths,previewSegments} from './order.js';
 import {bounds,positioned,validateSettings} from './geometry.js';
 export const MATS={'12x12':{name:'12 × 12 in',width:304.8,height:304.8,code:1},'12x24':{name:'12 × 24 in',width:304.8,height:609.6,code:2}};
 const su=n=>Math.round(n*20);
@@ -9,6 +9,12 @@ export function optimisationSettings(options){
 }
 export const operationCount=job=>job.operations.reduce((n,o)=>n+(o.operationCount??o.pathCount*o.passes),0);
 export function compileJob(drawing,options,preset){
+ return buildJob(drawing,options,preset,false);
+}
+export function prepareJobPreview(drawing,options,preset){
+ return buildJob(drawing,options,preset,true);
+}
+function buildJob(drawing,options,preset,preview){
  validateSettings(preset);const flags=optimisationSettings(options);
  const blueTool=options.blueTool??'emboss';
  if(!['emboss','pen'].includes(blueTool))throw Error('Invalid blue-path tool');
@@ -20,7 +26,9 @@ export function compileJob(drawing,options,preset){
  const paths=positioned(drawing,options),active=paths.filter(p=>p.operation==='cut'||p.operation==='crease');
  if(!active.length)throw Error('No red or blue paths to run');
  const b=bounds(active),margin=3;
- if(b.minX<margin||b.minY<margin||b.maxX>sheetWidth-margin||b.maxY>sheetHeight-margin)throw Error('Keep cut and crease paths at least 3 mm inside the material edges.');
+ const outsideMargin=b.minX<margin||b.minY<margin||b.maxX>sheetWidth-margin||b.maxY>sheetHeight-margin;
+ const placementError=outsideMargin?'Keep cut and crease paths at least 3 mm inside the material edges.':'';
+ if(placementError&&!preview)throw Error(placementError);
  if(!['crease-first','cut-first'].includes(options.order))throw Error('Invalid operation order');
  const groups=options.order==='cut-first'?['cut','crease']:['crease','cut'];
  const preparation={enabled:options.prepareTracking===true,feedMm:options.prepareTracking===true?279.8:0};
@@ -31,11 +39,14 @@ export function compileJob(drawing,options,preset){
   {label:'Set working area',commands:area,wait:true}
  ]:[{label:'Set mat',commands:[...initial,...area],wait:true}];
 
+ let originalOperationCount=0;
  const orderedPaths=[],bridges=[];let bridgeLimited=false,cursor=[0,0];
  for(const op of groups){
   const drawing=op==='crease'&&pen,s=preset[drawing?'pen':op],action=drawing?'draw':op;
   const continuous=op==='crease'&&!pen&&flags.continuousCreases,reverse=flags.reversePasses||continuous,ordering={...flags,passes:s.passes,reversePasses:reverse,start:cursor};
-  let group=optimisePaths(active.filter(p=>p.operation===op),ordering);
+  const sourcePaths=active.filter(p=>p.operation===op);
+  originalOperationCount+=sourcePaths.length*s.passes;
+  let group=optimisePaths(sourcePaths,ordering);
   if(op==='crease'&&!pen&&flags.creaseBridges&&options.order==='crease-first'){
    const joined=joinCreasesThroughCuts(group,active.filter(p=>p.operation==='cut'));
    group=optimisePaths(joined.paths,{...ordering,join:false});bridges.push(...joined.bridges);bridgeLimited=joined.limited;
@@ -67,5 +78,12 @@ export function compileJob(drawing,options,preset){
  steps.push({label:'Return to origin',commands:['L0','\\0,0','M0,0','TR0,0','J1','FN0','TB50,0'],wait:true});
  const bytes=steps.reduce((sum,s)=>sum+s.commands.join('\x03').length+s.commands.length,0);
  if(bytes>5_000_000)throw Error('Job exceeds 5 MB of commands');
- return {version:1,kind:'generated-dxf-job',mat:options.mat,sheet:{width:sheetWidth,height:sheetHeight},material:preset.name,options:structuredClone(options),preparation,operations,bridges,bridgeLimited,paths:orderedPaths,ignored:drawing.counts.ignored,steps,bytes,bounds:b};
+ const job={version:1,kind:'generated-dxf-job',mat:options.mat,sheet:{width:sheetWidth,height:sheetHeight},material:preset.name,options:structuredClone(options),preparation,operations,bridges,bridgeLimited,paths:orderedPaths,ignored:drawing.counts.ignored,steps,bytes,bounds:b};
+ if(!preview)return job;
+ return {
+  material:job.material,mat:job.mat,sheet:job.sheet,options:job.options,operations,preparation,
+  ignored:job.ignored,bridges,bridgeLimited,steps:steps.map(({label})=>({label})),segments:previewSegments(job),
+  originalOperationCount,
+  placementError,runnableJob:placementError?null:job
+ };
 }

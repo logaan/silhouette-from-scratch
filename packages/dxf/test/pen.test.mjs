@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {compileJob,previewSegments,operationCount,exportDXF,parseDXF} from '@cut-and-crease/dxf';
+import {compileJob,prepareJobPreview,previewSegments,operationCount,exportDXF,parseDXF} from '@cut-and-crease/dxf';
 const preset={name:'Test paper',cut:{tool:1,force:15,speed:5,depth:4,passes:1},crease:{tool:2,force:33,speed:5,passes:2},pen:{tool:2,force:1,speed:2,passes:1}};
 const drawing={paths:[{operation:'crease',points:[[0,0],[10,0]]},{operation:'crease',points:[[20,0],[30,0]]},{operation:'cut',points:[[10,0],[20,0]]},{operation:'ignored',points:[[0,10],[30,10]]}],counts:{ignored:1}};
 const options={mat:'12x12',sheetWidth:210,sheetHeight:297,x:10,y:10,rotation:0,order:'crease-first',blueTool:'pen',optimisations:{join:true,reorder:true,collinear:true,reversePasses:true,creaseBridges:true,continuousCreases:true,batching:true}};
@@ -31,4 +31,10 @@ test('legacy presets still crease by default and invalid pen selections fail bef
  assert.throws(()=>compileJob(drawing,options,legacy),/Missing pen settings/);
  assert.throws(()=>compileJob(drawing,{...options,blueTool:'unknown'},preset),/Invalid blue-path tool/);
  for(const invalid of [{tool:1},{force:0},{speed:31},{passes:1.5}])assert.throws(()=>compileJob(drawing,options,{...preset,pen:{...pen,...invalid}}));
+});
+
+test('preview counts the selected pen passes before optimisation',()=>{
+ const preview=prepareJobPreview(drawing,options,preset);
+ assert.equal(preview.originalOperationCount,3);
+ assert.deepEqual(preview.segments,previewSegments(preview.runnableJob));
 });

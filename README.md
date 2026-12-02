@@ -89,7 +89,7 @@ Machine Activity highlights outstanding paths and marks operations complete when
 
 Buffering is enabled by default: send all operations for the current tool, then wait for the Cameo to report ready before switching tools. Setup, tracking preparation and return-to-origin remain separate. Bluetooth writes remain sequential and acknowledged. Disable buffering to wait after every operation. The activity view highlights all unconfirmed operations; it cannot identify which queued operation is physically moving.
 
-**Pause sending** prevents additional operations from being sent after the current transmission, but cannot retract queued work. The whole current cut, crease or draw phase may finish before the pause takes effect. Resume requires inline confirmation and continues without replaying completed work. Use the Cameo’s physical pause button to stop movement already buffered in the machine.
+**Pause sending** prevents additional operations from being sent after the current transmission, but cannot retract queued work. The whole current cut, crease or draw phase may finish before the pause takes effect. If the Cameo reports paused during a job, the app holds further operations, monitors its status and keeps sent work unconfirmed until the machine reports ready twice. Time spent paused does not use the readiness timeout. Resume sending requires confirmation and continues with the unsent operations. The activity log records app pause and resume requests separately from device status changes. Use the Cameo’s physical pause button to stop movement already buffered in the machine.
 
 ## Presets
 

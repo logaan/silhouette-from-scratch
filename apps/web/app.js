@@ -89,10 +89,31 @@ window.addEventListener('focus',()=>updateRun());
 document.addEventListener('visibilitychange',()=>{if(busy)device.log.push({time:new Date().toISOString(),direction:'event',type:'visibility-change',visibility:document.visibilityState});if(!document.hidden)updateRun();});
 setInterval(()=>{if(screen==='preview')updateRun();},30000);
 function updateRun(){const risk=refreshRisk();$('connect-next').disabled=!device.connected;$('wizard-next').disabled=busy||(screen==='connect'&&!device.connected)||(screen==='design'&&!drawing);$('run').disabled=!risk.accepted||!reviewed||!device.connected||!$('ready-check').checked||busy;$('run-note').textContent=screen==='preview'&&!reviewed?$('validation').textContent:device.connected?(dryRun?'Dry run only. No commands will be sent to hardware.':'Run sends this reviewed job to the Cameo.'):'Connect the Cameo using Chrome to continue.';}
-function setBusy(value){busy=value;if(!value){$('resume').hidden=true;$('resume-confirm').hidden=true;$('stop').hidden=false;}for(const el of document.querySelectorAll('main input,main select,main button,#connect'))el.disabled=value;$('stop').disabled=!value;$('reset-view').disabled=false;if(!value){render();$('connect').disabled=false;showScreen('run');}updateRun();}
-async function run(){if(!reviewed||busy||!device.connected||!$('ready-check').checked)return;if(!refreshRisk().accepted){updateRun();return;}const snapshot=reviewed;snapshot.build={commit:document.querySelector('.build-footer a').title,url:document.querySelector('.build-footer a').href};liveRun={job:snapshot,segments:previewSegments(snapshot),completed:-1,active:-1,phase:'starting'};$('run-title').textContent=dryRun?'Simulating your job.':'Your job is in motion.';$('run-description').textContent=dryRun?'The simulated Cameo accepts every command without moving hardware.':'Keep the machine attended while it works.';hasRun=true;navigate('run');setBusy(true);
- try{device.batchLimit=optimisationSettings(snapshot.options).batching?'tool':1;await device.run(snapshot,(p,label,detail={})=>{$('progress-label').textContent=label;liveRun.phase=detail.phase;liveRun.outstanding=detail.outstanding||[];liveRun.active=detail.stepIndex??-1;if(detail.phase==='completed')liveRun.completed=detail.stepIndex;paintRun();});$('run-title').textContent=dryRun?'Dry run complete.':'Your job is complete.';$('run-description').textContent=dryRun?'The full job was accepted by the simulated Cameo. No hardware commands were sent.':'The Cameo reports ready. Your activity log is available below.';}
- catch(err){$('run-title').textContent='Job stopped.';$('progress-label').textContent=err.message;toast(err.message);}finally{setBusy(false);}}
+function showPauseState(){
+ const held=device.transmission.requested;
+ $('stop').hidden=held;
+ $('stop').disabled=!busy;
+ $('resume').hidden=!held;
+ $('resume').disabled=!busy;
+ if(!held)$('resume-confirm').hidden=true;
+ if(liveRun.phase==='device-paused'){
+  $('run-title').textContent='Cameo paused.';
+  $('run-description').textContent='Check the alignment and the Cameo’s display before continuing.';
+  $('progress-label').textContent=held?'Sending is on hold. The app is monitoring the Cameo.':'Waiting for the Cameo to leave pause and confirm readiness.';
+ }else if(held){
+  $('run-title').textContent='Sending on hold.';
+  $('run-description').textContent='Operations already sent to the Cameo may still move the machine.';
+  $('progress-label').textContent=liveRun.outstanding.length?'Waiting for the Cameo to confirm the operations already sent.':'Resume sending when you are ready to continue.';
+ }else{
+  $('run-title').textContent=dryRun?'Simulating your job.':'Job in progress.';
+  $('run-description').textContent=dryRun?'The simulated Cameo accepts every command without moving hardware.':'Keep the machine attended while it works.';
+  $('progress-label').textContent=liveRun.label;
+ }
+}
+function setBusy(value){busy=value;if(!value){$('resume').hidden=true;$('resume-confirm').hidden=true;$('stop').hidden=false;}for(const el of document.querySelectorAll('main input,main select,main button,#connect'))el.disabled=value;$('stop').disabled=!value;$('reset-view').disabled=false;$('save-log').disabled=false;if(!value){render();$('connect').disabled=false;showScreen('run');}updateRun();}
+async function run(){if(!reviewed||busy||!device.connected||!$('ready-check').checked)return;if(!refreshRisk().accepted){updateRun();return;}const snapshot=reviewed;snapshot.build={commit:document.querySelector('.build-footer a').title,url:document.querySelector('.build-footer a').href};liveRun={job:snapshot,segments:previewSegments(snapshot),completed:-1,active:-1,phase:'starting',outstanding:[],label:'Starting the job.'};$('run-title').textContent=dryRun?'Simulating your job.':'Your job is in motion.';$('run-description').textContent=dryRun?'The simulated Cameo accepts every command without moving hardware.':'Keep the machine attended while it works.';hasRun=true;navigate('run');setBusy(true);
+ try{device.batchLimit=optimisationSettings(snapshot.options).batching?'tool':1;await device.run(snapshot,(p,label,detail={})=>{liveRun.label=label;liveRun.phase=detail.phase;liveRun.outstanding=detail.outstanding||[];liveRun.active=detail.stepIndex??-1;if(detail.phase==='completed')liveRun.completed=detail.stepIndex;showPauseState();paintRun();});$('run-title').textContent=dryRun?'Dry run complete.':'Your job is complete.';$('run-description').textContent=dryRun?'The full job was accepted by the simulated Cameo. No hardware commands were sent.':'The Cameo reports ready. Your activity log is available below.';}
+ catch(err){$('run-title').textContent='Job stopped.';$('run-description').textContent=liveRun.outstanding.length?'The Cameo has not confirmed the outstanding operations. Check the machine before starting another job.':'See the machine activity below.';$('progress-label').textContent=err.message;toast(err.message);}finally{setBusy(false);}}
 $('file').addEventListener('change',e=>importFile(e.target.files[0]));
 $('drop').addEventListener('dragover',e=>e.preventDefault());$('drop').addEventListener('drop',e=>{e.preventDefault();importFile(e.dataTransfer.files[0]);});
 $('example').onclick=async()=>{try{const response=await fetch('./example.dxf');if(!response.ok)throw Error('Example unavailable');await importText(await response.text(),'Colour protocol test · 70 mm');}catch(err){toast(err.message);}};
@@ -106,10 +127,10 @@ $('download-dxf').onclick=()=>{if(!job?.runnableJob||busy)return;try{const stem=
 $('save-log').onclick=()=>download('silhouette-activity.json',JSON.stringify({version:2,build:{commit:document.querySelector('.build-footer a').title,url:document.querySelector('.build-footer a').href},mode:dryRun?'dry-run':'hardware',identity:device.identity||null,events:device.log},null,2));
 $('choose-dry-run').onclick=async()=>{if(busy||connecting)return;device.disconnect();dryRun=true;device=new DryRunCameo(connectionChanged);$('dry-run-banner').hidden=false;await device.connect();navigate('material');};
 $('connect').onclick=async()=>{if(busy||connecting)return;if(dryRun){device.disconnect();dryRun=false;device=new CameoBluetooth(connectionChanged);$('dry-run-banner').hidden=true;}if(device.connected){device.disconnect();return;}try{connecting=true;$('choose-dry-run').disabled=true;$('connect').disabled=true;$('connection').textContent='Choosing device…';await device.connect();navigate('material');}catch(err){toast(err.message);$('connection').textContent='Not connected';}finally{connecting=false;$('choose-dry-run').disabled=false;$('connect').disabled=false;updateRun();}};
-$('stop').onclick=()=>{device.pause();$('stop').hidden=true;$('resume').hidden=false;$('resume').disabled=false;$('progress-label').textContent='Pause requested — already-sent operations will finish before sending pauses.';};
+$('stop').onclick=()=>{device.pause();showPauseState();};
 $('resume').onclick=()=>{$('resume-confirm').hidden=false;$('confirm-resume').disabled=false;$('cancel-resume').disabled=false;};
 $('cancel-resume').onclick=()=>{$('resume-confirm').hidden=true;};
-$('confirm-resume').onclick=()=>{$('resume-confirm').hidden=true;$('resume').hidden=true;$('stop').hidden=false;device.resume();$('progress-label').textContent='Resuming sending…';};
+$('confirm-resume').onclick=()=>{device.resume();showPauseState();};
 let drag=null;
 function coord(e){const p=new DOMPoint(e.clientX,e.clientY);return p.matrixTransform($('canvas').getScreenCTM().inverse());}
 function applyView(){if(view)$('canvas').setAttribute('viewBox',`${view.x} ${view.y} ${view.width} ${view.height}`);}

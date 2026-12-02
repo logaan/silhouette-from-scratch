@@ -1,5 +1,5 @@
 import test from 'node:test';import assert from 'node:assert/strict';import fs from 'node:fs';
-import {parseDXF,positioned,bounds,RED,BLUE} from '@cut-and-crease/dxf';import {compileJob} from '@cut-and-crease/dxf';import {parse} from 'yaml';
+import {parseDXF,positioned,bounds,RED,BLUE} from '@cut-and-crease/dxf';import {compileJob,prepareJobPreview,previewSegments} from '@cut-and-crease/dxf';import {parse} from 'yaml';
 const example=fs.readFileSync('test-files/colour-protocol-test-70mm.dxf','utf8'),drawing=parseDXF(example);
 const material=parse(fs.readFileSync('apps/web/materials/quill-100gsm-tracing-paper.yaml','utf8'));
 const options={mat:'12x12',sheetWidth:210,sheetHeight:297,x:10,y:10,rotation:0,order:'crease-first'};
@@ -31,4 +31,18 @@ test('mixed CR and CRLF exports preserve cubic Bézier spans and exact colours',
  for(const bad of [spline.replace('71\n3','71\n2'),spline.replace('40\n1','40\n0.5'),spline+'41\n0.5\n',spline+'30\n1\n']){
   assert.throws(()=>parseDXF(tiny(bad)),/Unsupported SPLINE/);
  }
+});
+
+test('edge geometry previews at its true placement and requires clearance to run',()=>{
+ const edge={...options,x:200};
+ const preview=prepareJobPreview(drawing,edge,material);
+ assert.match(preview.placementError,/3 mm/);
+ assert.equal(preview.runnableJob,null);
+ assert(preview.steps.every(step=>!step.commands));
+ assert(preview.segments.length>0);
+ assert.throws(()=>compileJob(drawing,edge,material),/3 mm/);
+ const valid=prepareJobPreview(drawing,options,material);
+ const job=compileJob(drawing,options,material);
+ assert.deepEqual(valid.runnableJob,job);
+ assert.deepEqual(valid.segments,previewSegments(job));
 });

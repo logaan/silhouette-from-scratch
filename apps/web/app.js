@@ -94,11 +94,12 @@ function showPauseState(){
  $('stop').hidden=held;
  $('stop').disabled=!busy;
  $('resume').hidden=!held;
- $('resume').disabled=!busy;
+ $('resume').disabled=!busy||liveRun.phase!=='paused';
+ $('resume-picker').hidden=!held||!liveRun.resumeChoices?.length;
  if(!held)$('resume-confirm').hidden=true;
  if(liveRun.phase==='device-paused'){
   $('run-title').textContent='Cameo paused.';
-  $('run-description').textContent='Check the alignment and the Cameo’s display before continuing.';
+  $('run-description').textContent='Check alignment, then clear the pause on the Cameo so buffered operations can finish.';
   $('progress-label').textContent=held?'Sending is on hold. The app is monitoring the Cameo.':'Waiting for the Cameo to leave pause and confirm readiness.';
  }else if(held){
   $('run-title').textContent='Sending on hold.';
@@ -110,9 +111,18 @@ function showPauseState(){
   $('progress-label').textContent=liveRun.label;
  }
 }
-function setBusy(value){busy=value;if(!value){$('resume').hidden=true;$('resume-confirm').hidden=true;$('stop').hidden=false;}for(const el of document.querySelectorAll('main input,main select,main button,#connect'))el.disabled=value;$('stop').disabled=!value;$('reset-view').disabled=false;$('save-log').disabled=false;if(!value){render();$('connect').disabled=false;showScreen('run');}updateRun();}
+function setBusy(value){busy=value;if(!value){$('resume-picker').hidden=true;$('resume').hidden=true;$('resume-confirm').hidden=true;$('stop').hidden=false;}for(const el of document.querySelectorAll('main input,main select,main button,#connect'))el.disabled=value;$('stop').disabled=!value;$('reset-view').disabled=false;$('save-log').disabled=false;if(!value){render();$('connect').disabled=false;showScreen('run');}updateRun();}
 async function run(){if(!reviewed||busy||!device.connected||!$('ready-check').checked)return;if(!refreshRisk().accepted){updateRun();return;}const snapshot=reviewed;snapshot.build={commit:document.querySelector('.build-footer a').title,url:document.querySelector('.build-footer a').href};liveRun={job:snapshot,segments:previewSegments(snapshot),completed:-1,active:-1,phase:'starting',outstanding:[],label:'Starting the job.'};$('run-title').textContent=dryRun?'Simulating your job.':'Your job is in motion.';$('run-description').textContent=dryRun?'The simulated Cameo accepts every command without moving hardware.':'Keep the machine attended while it works.';hasRun=true;navigate('run');setBusy(true);
- try{device.batchLimit=optimisationSettings(snapshot.options).batching?'tool':1;await device.run(snapshot,(p,label,detail={})=>{liveRun.label=label;liveRun.phase=detail.phase;liveRun.outstanding=detail.outstanding||[];liveRun.active=detail.stepIndex??-1;if(detail.phase==='completed')liveRun.completed=detail.stepIndex;showPauseState();paintRun();});$('run-title').textContent=dryRun?'Dry run complete.':'Your job is complete.';$('run-description').textContent=dryRun?'The full job was accepted by the simulated Cameo. No hardware commands were sent.':'The Cameo reports ready. Your activity log is available below.';}
+ try{device.batchLimit=optimisationSettings(snapshot.options).batching?'tool':1;await device.run(snapshot,(p,label,detail={})=>{liveRun.label=label;liveRun.phase=detail.phase;liveRun.outstanding=detail.outstanding||[];liveRun.active=detail.stepIndex??-1;if(detail.completed!==undefined)liveRun.completed=detail.completed;
+ if(detail.phase==='completed')liveRun.completed=detail.stepIndex;
+ if(detail.phase==='paused'){
+  liveRun.resumeChoices=snapshot.steps.flatMap((step,index)=>index<detail.nextStepIndex&&step.sourceOperation?[index]:[]);
+  liveRun.pausePoint=detail.nextStepIndex;
+  $('resume-position').max=liveRun.resumeChoices.length;
+  $('resume-position').disabled=false;
+  selectResume(liveRun.resumeChoices.length);
+ }else liveRun.resumeChoices=null;
+ showPauseState();paintRun();});$('run-title').textContent=dryRun?'Dry run complete.':'Your job is complete.';$('run-description').textContent=dryRun?'The full job was accepted by the simulated Cameo. No hardware commands were sent.':'The Cameo reports ready. Your activity log is available below.';}
  catch(err){$('run-title').textContent='Job stopped.';$('run-description').textContent=liveRun.outstanding.length?'The Cameo has not confirmed the outstanding operations. Check the machine before starting another job.':'See the machine activity below.';$('progress-label').textContent=err.message;toast(err.message);}finally{setBusy(false);}}
 $('file').addEventListener('change',e=>importFile(e.target.files[0]));
 $('drop').addEventListener('dragover',e=>e.preventDefault());$('drop').addEventListener('drop',e=>{e.preventDefault();importFile(e.dataTransfer.files[0]);});
@@ -128,11 +138,39 @@ $('save-log').onclick=()=>download('silhouette-activity.json',JSON.stringify({ve
 $('choose-dry-run').onclick=async()=>{if(busy||connecting)return;device.disconnect();dryRun=true;device=new DryRunCameo(connectionChanged);$('dry-run-banner').hidden=false;await device.connect();navigate('material');};
 $('connect').onclick=async()=>{if(busy||connecting)return;if(dryRun){device.disconnect();dryRun=false;device=new CameoBluetooth(connectionChanged);$('dry-run-banner').hidden=true;}if(device.connected){device.disconnect();return;}try{connecting=true;$('choose-dry-run').disabled=true;$('connect').disabled=true;$('connection').textContent='Choosing device…';await device.connect();navigate('material');}catch(err){toast(err.message);$('connection').textContent='Not connected';}finally{connecting=false;$('choose-dry-run').disabled=false;$('connect').disabled=false;updateRun();}};
 $('stop').onclick=()=>{device.pause();showPauseState();};
+function selectResume(position){
+ const choices=liveRun.resumeChoices;
+ $('resume-position').value=position;
+ liveRun.repeatStep=choices[position];
+ const selected=liveRun.repeatStep!==undefined;
+ const label=selected?`Repeat from operation ${position+1} · ${liveRun.job.steps[liveRun.repeatStep].label}`:`Original pause point · next: ${liveRun.job.steps[liveRun.pausePoint].label}`;
+ $('resume-selection').textContent=label;
+ $('resume-position').setAttribute('aria-valuetext',label);
+ $('reset-resume').disabled=!selected;
+ $('resume-summary').textContent=selected?label+'?':'Resume from the original pause point?';
+ $('resume-confirm').hidden=true;
+}
+$('resume-position').oninput=e=>{selectResume(Number(e.target.value));paintRun();};
+$('reset-resume').onclick=()=>{selectResume(liveRun.resumeChoices.length);paintRun();};
 $('resume').onclick=()=>{$('resume-confirm').hidden=false;$('confirm-resume').disabled=false;$('cancel-resume').disabled=false;};
 $('cancel-resume').onclick=()=>{$('resume-confirm').hidden=true;};
-$('confirm-resume').onclick=()=>{device.resume();showPauseState();};
+$('confirm-resume').onclick=()=>{device.resume(liveRun.repeatStep);liveRun.resumeChoices=null;showPauseState();paintRun();};
 let drag=null;
 function coord(e){const p=new DOMPoint(e.clientX,e.clientY);return p.matrixTransform($('canvas').getScreenCTM().inverse());}
+$('canvas').addEventListener('click',e=>{
+ const choices=liveRun?.resumeChoices;
+ if(screen!=='run'||!busy||!choices?.length)return;
+ const p=coord(e),eligible=new Set(choices);
+ let nearest,limit=10/$('canvas').getScreenCTM().a;
+ for(const s of liveRun.segments){
+  if(s.travel||!eligible.has(s.stepIndex))continue;
+  const [x,y]=s.from,dx=s.to[0]-x,dy=s.to[1]-y;
+  const t=Math.max(0,Math.min(1,((p.x-x)*dx+(p.y-y)*dy)/(dx*dx+dy*dy)||0));
+  const distance=Math.hypot(p.x-x-t*dx,p.y-y-t*dy);
+  if(distance<=limit){limit=distance;nearest=s.stepIndex;}
+ }
+ if(nearest!==undefined){selectResume(choices.indexOf(nearest));paintRun();}
+});
 function applyView(){if(view)$('canvas').setAttribute('viewBox',`${view.x} ${view.y} ${view.width} ${view.height}`);}
 $('reset-view').onclick=()=>{const mat=MATS[viewMat];view={x:-18,y:-18,width:mat.width+36,height:mat.height+36};applyView();};
 $('canvas').addEventListener('wheel',e=>{
@@ -188,6 +226,11 @@ function paintRun(){
   if(!done&&!active)continue;
   const uncertain=active&&liveRun.phase==='failed';
   node('line',{x1:s.from[0],y1:s.from[1],x2:s.to[0],y2:s.to[1],stroke:uncertain?'#b47c22':s.bridge?'#00877f':s.travel?'#82907d':s.operation==='cut'?'#d64036':s.operation==='draw'?'#202622':'#304cdd','stroke-width':s.travel?.6:1.5,'stroke-dasharray':s.travel?'2 2':active?'3 1':'none',class:active&&!uncertain?'live-path':'','vector-effect':'non-scaling-stroke'},art);
+ }
+ if(liveRun.resumeChoices&&liveRun.repeatStep!==undefined){
+  const selected=liveRun.segments.filter(s=>s.stepIndex===liveRun.repeatStep&&!s.travel);
+  for(const s of selected)node('line',{x1:s.from[0],y1:s.from[1],x2:s.to[0],y2:s.to[1],stroke:'#a35000','stroke-width':4,'vector-effect':'non-scaling-stroke'},art);
+  if(selected.length)node('circle',{cx:selected[0].from[0],cy:selected[0].from[1],r:2,fill:'#a35000',stroke:'white','stroke-width':.6},art);
  }
  paintOperationProgress(liveRun.job,liveRun.completed,liveRun.outstanding||[]);
  const total=operationCount(liveRun.job),completed=liveRun.job.steps.slice(0,liveRun.completed+1).filter(s=>/^(Cut|Crease|Draw) /.test(s.label)).length;

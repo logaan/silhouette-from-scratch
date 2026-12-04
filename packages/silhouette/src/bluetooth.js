@@ -84,11 +84,30 @@ export class CameoBluetooth{
    onProgress((completed+1)/job.steps.length,label,{phase:paused?'device-paused':'waiting',stepIndex:active,outstanding:[...outstanding]});
   };
   try{event('transport-settings',{writeBytes:this.simulated?null:WRITE_BYTES,acknowledged:true});await this.ready(10000);event('initial-ready');
-   for(let i=0;i<job.steps.length;){
-    while(await this.transmission.wait(()=>{event('sending-paused',{stepIndex:i});onProgress(i/job.steps.length,'Sending paused.',{phase:'paused',stepIndex:completed,outstanding:[]});})){
+   for(let i=0,restoreTool=null;i<job.steps.length;){
+    while(this.transmission.requested){
+     this.canRepeat=index=>Number.isInteger(index)&&index>=0&&index<i&&!!job.steps[index].sourceOperation&&job.steps.slice(0,index).some(step=>step.toolSetup);
+     const resumed=await this.transmission.wait(()=>{
+      event('sending-paused',{stepIndex:i});
+      onProgress(i/job.steps.length,'Sending paused.',{phase:'paused',stepIndex:completed,nextStepIndex:i,outstanding:[]});
+     });
+     this.canRepeat=null;
+     if(resumed.stepIndex!==undefined){
+      i=resumed.stepIndex;completed=i-1;restoreTool=job.steps.slice(0,i).findLastIndex(step=>step.toolSetup);active=restoreTool;
+      event('repeat-selected',{stepIndex:i,toolSetupIndex:restoreTool});
+      onProgress(i/job.steps.length,job.steps[restoreTool].label,{phase:'resuming',stepIndex:restoreTool,completed});
+     }
      event('sending-resumed',{stepIndex:i});await this.ready(120000,devicePause);
     }
     if(this.stopped||!this.connected)throw Error('Connection closed. Start a new job.');
+    if(restoreTool!==null){
+     const setup=job.steps[restoreTool];
+     event('restore-tool',{stepIndex:restoreTool,label:setup.label});
+     await this.send(new TextEncoder().encode(setup.commands.join('\x03')+'\x03'));
+     await this.ready(120000,devicePause);
+     restoreTool=null;
+     continue;
+    }
     const batch=operationBatch(job,i,this.batchLimit,this.batchBytes),batchStart=performance.now(),sentAt=new Map();batchId++;outstanding=[];
     event('batch-start',{batchId,indices:batch.indices,bytes:batch.bytes,operation:batch.operation,mode:this.batchLimit==='tool'?'tool-phase':'bounded',limit:this.batchLimit||1,byteLimit:this.batchLimit==='tool'?null:this.batchBytes||4096});
     for(const index of batch.indices){
@@ -107,15 +126,16 @@ export class CameoBluetooth{
     i=active+1;
    }
    event('job-complete');onProgress(1,this.simulated?'Dry run complete — no commands sent to hardware':'Complete — device reports ready',{phase:'complete'});
-  }catch(error){event('job-failed',{stepIndex:active,message:error.message,outstanding});onProgress((completed+1)/job.steps.length,error.message,{phase:'failed',stepIndex:active,outstanding});throw error;}finally{this.activity=null;this.pollClock?.close();this.pollClock=null;this.busy=false;this.transmission.resume();}
+  }catch(error){event('job-failed',{stepIndex:active,message:error.message,outstanding});onProgress((completed+1)/job.steps.length,error.message,{phase:'failed',stepIndex:active,outstanding});throw error;}finally{this.canRepeat=null;this.activity=null;this.pollClock?.close();this.pollClock=null;this.busy=false;this.transmission.resume();}
  }
  pause(){
   if(!this.busy||this.transmission.requested)return;
   this.transmission.pause();this.activity?.('pause-requested');
  }
- resume(){
+ resume(stepIndex){
+  if(stepIndex!==undefined&&(!this.transmission.pending||!this.canRepeat?.(stepIndex)))throw Error('Choose a confirmed operation while sending is paused.');
   if(!this.transmission.requested)return;
-  this.transmission.resume();this.activity?.('resume-requested');
+  this.transmission.resume(stepIndex);this.activity?.('resume-requested');
  }
  stop(){this.transmission.cancel();this.stopped=true;this.pending?.reject(Error('Sending stopped'));}
  disconnect(){this.stop();this.device?.gatt?.disconnect();this.connected=false;}

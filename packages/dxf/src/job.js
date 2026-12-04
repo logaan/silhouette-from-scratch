@@ -60,7 +60,7 @@ function buildJob(drawing,options,preset,preview){
   const bridgeEdges=new Set(bridges.flatMap(p=>p.points.slice(1).map((b,i)=>bridgeEdgeKey(p.points[i],b))));
   const t=s.tool,offset=op==='cut'?18:0,corner=op==='cut'?1:0;
   const commands=drawing?[`J${t}`,`FX${s.force},${t}`,'TJ0',`!${s.speed},${t}`,'APS0',`FC0,1,${t}`,`FE0,${t}`,`FF0,0,${t}`,`FF0,0,${t}`,`FX${s.force},${t}`,'TJ1','BZK1',`FC0,1,${t}`,'FY1']:[`J${t}`,`FX${s.force},${t}`,'TJ1',`!${s.speed},${t}`,'APS0',`FC${offset},1,${t}`,`FE0,${t}`,`FF${corner},${corner},${t}`,'FY1',...(op==='cut'?[`TF${s.depth},1`]:[])];
-  steps.push({label:`Set ${drawing?'pen':op} tool`,commands,wait:true});
+  steps.push({label:`Set ${drawing?'pen':op} tool`,toolSetup:true,commands,wait:true});
   operations.push({operation:action,sourceOperation:op,tool:t,...s,pathCount:group.length,operationCount:group.length*(continuous?1:s.passes),continuousPasses:continuous});
   for(let i=0;i<group.length;i++){
    let combined=null;

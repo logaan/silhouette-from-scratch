@@ -97,3 +97,28 @@ test('paused preflight sends no job and loss of connection during a device pause
  await assert.rejects(c.run(job),/disconnected/);assert.equal(writes,1);
  assert(!c.log.some(e=>e.type==='step-complete'));
 });
+
+test('resuming from an earlier pen path restores its tool and repeats the suffix after the batch drains',async()=>{
+ const c=new CameoBluetooth();c.connected=true;c.batchLimit='tool';
+ const writes=[];c.ready=async()=>{};c.send=async bytes=>writes.push(new TextDecoder().decode(bytes).slice(0,-1));
+ const steps=[
+  {label:'Prepare',commands:['INIT']},{label:'Set pen tool',toolSetup:true,commands:['J2']},
+  {label:'Draw 1',commands:['M1,1'],sourceOperation:'draw'},{label:'Draw 2',commands:['M2,2'],sourceOperation:'draw'},
+  {label:'Set cut tool',toolSetup:true,commands:['J1']},{label:'Cut 1',commands:['M3,3'],sourceOperation:'cut'},
+  {label:'Return to origin',commands:['END']}
+ ].map(step=>({...step,wait:true}));
+ let passes=0;
+ await c.run({steps},(p,label,d)=>{
+  if(d.phase==='waiting'&&d.stepIndex===5&&passes===0){
+   c.pause();assert.throws(()=>c.resume(3),/confirmed operation/);
+  }
+  if(d.phase==='paused'){
+   assert.equal(d.nextStepIndex,6);
+   for(const index of [-1,0,1,6,3.5])assert.throws(()=>c.resume(index),/confirmed operation/);
+   passes++;c.resume(3);
+  }
+  if(d.phase==='resuming')assert.equal(d.completed,2);
+ });
+ assert.equal(passes,1);
+ assert.deepEqual(writes,['INIT','J2','M1,1','M2,2','J1','M3,3','J2','M2,2','J1','M3,3','END']);
+});

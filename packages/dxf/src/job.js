@@ -18,21 +18,23 @@ function buildJob(drawing,options,preset,preview){
  validateSettings(preset);const flags=optimisationSettings(options);
  const blueTool=options.blueTool??'emboss';
  if(!['emboss','pen'].includes(blueTool))throw Error('Invalid blue-path tool');
- const pen=blueTool==='pen';if(pen&&!preset.pen)throw Error('Missing pen settings');
+ const pen=blueTool==='pen';
  const mat=MATS[options.mat];if(!mat)throw Error('Choose a mat size');
  const {sheetWidth, sheetHeight}=options;
  if(![sheetWidth,sheetHeight].every(n=>Number.isFinite(n)&&n>0))throw Error('Invalid material size');
  if(sheetWidth>mat.width+0.001||sheetHeight>mat.height+0.001)throw Error('The material does not fit this mat. Rotate the sheet or choose the larger mat.');
- const enabled=options.enabledOperations===undefined?['cut','crease']:options.enabledOperations;
- if(!Array.isArray(enabled)||enabled.some(op=>op!=='cut'&&op!=='crease'))throw Error('Invalid operation selection');
+ const enabled=options.enabledOperations===undefined?['cut','crease','draw']:options.enabledOperations;
+ if(!Array.isArray(enabled)||enabled.some(op=>!['cut','crease','draw'].includes(op)))throw Error('Invalid operation selection');
  const paths=positioned(drawing,options),active=paths.filter(path=>enabled.includes(path.operation));
  if(!active.length)throw Error('Select at least one operation with paths in this drawing.');
+ if((pen&&active.some(p=>p.operation==='crease')||active.some(p=>p.operation==='draw'))&&!preset.pen)throw Error('Missing pen settings');
+ if(!pen&&active.some(p=>p.operation==='crease')&&active.some(p=>p.operation==='draw'))throw Error('Pen and emboss tools both need holder 2. Select blue pen mode, or run drawing and creasing separately.');
  const b=bounds(active),margin=3;
  const outsideMargin=b.minX<margin||b.minY<margin||b.maxX>sheetWidth-margin||b.maxY>sheetHeight-margin;
- const placementError=outsideMargin?'Keep cut and crease paths at least 3 mm inside the material edges.':'';
+ const placementError=outsideMargin?'Keep cut, crease and pen paths at least 3 mm inside the material edges.':'';
  if(placementError&&!preview)throw Error(placementError);
  if(!['crease-first','cut-first'].includes(options.order))throw Error('Invalid operation order');
- const groups=options.order==='cut-first'?['cut','crease']:['crease','cut'];
+ const groups=options.order==='cut-first'?['cut','draw','crease']:['draw','crease','cut'];
  const preparation={enabled:options.prepareTracking===true,feedMm:options.prepareTracking===true?279.8:0};
  const initial=[`TG${mat.code}`,'FN0','TB50,0','FM0','TR0,1'];
  const area=['FY1','\\0,0',`Z${su(mat.height)},${su(mat.width)}`],operations=[];
@@ -44,9 +46,9 @@ function buildJob(drawing,options,preset,preview){
  let originalOperationCount=0;
  const orderedPaths=[],bridges=[];let bridgeLimited=false,cursor=[0,0];
  for(const op of groups){
-  const drawing=op==='crease'&&pen,s=preset[drawing?'pen':op],action=drawing?'draw':op;
+  const sourcePaths=active.filter(p=>p.operation===op);if(!sourcePaths.length)continue;
+  const drawing=op==='draw'||op==='crease'&&pen,s=preset[drawing?'pen':op],action=drawing?'draw':op;
   const continuous=op==='crease'&&!pen&&flags.continuousCreases,reverse=flags.reversePasses||continuous,ordering={...flags,passes:s.passes,reversePasses:reverse,start:cursor};
-  const sourcePaths=active.filter(p=>p.operation===op);
   originalOperationCount+=sourcePaths.length*s.passes;
   let group=optimisePaths(sourcePaths,ordering);
   if(op==='crease'&&!pen&&flags.creaseBridges&&options.order==='crease-first'){

@@ -9,7 +9,7 @@ doc = ezdxf.new('R2010')
 doc.units = ezdxf.units.MM
 doc.header['$MEASUREMENT'] = 1
 m = doc.modelspace()
-styles = {'RED_CUT': (1, 0xff0000), 'BLUE_CREASE': (5, 0x0000ff), 'BLACK_IGNORE': (7, 0x000000)}
+styles = {'RED_CUT': (1, 0xff0000), 'BLUE_CREASE': (5, 0x0000ff), 'GREY_IGNORE': (8, 0x808080)}
 for name, (aci, rgb) in styles.items():
     doc.layers.new(name, dxfattribs={'color': aci, 'true_color': rgb})
 def attrs(layer):
@@ -28,9 +28,9 @@ line((6,8),(6,31),'BLUE_CREASE')
 poly([(14,10),(22,10),(22,17),(30,17),(30,28)],'BLUE_CREASE')
 m.add_arc((49,17), 10, 0, 180, dxfattribs=attrs('BLUE_CREASE'))
 
-poly([(0,0),(70,0),(70,70),(0,70)],'BLACK_IGNORE',True)
-line((56,32),(64,40),'BLACK_IGNORE')
-line((56,40),(64,32),'BLACK_IGNORE')
+poly([(0,0),(70,0),(70,70),(0,70)],'GREY_IGNORE',True)
+line((56,32),(64,40),'GREY_IGNORE')
+line((56,40),(64,32),'GREY_IGNORE')
 path = ROOT/'colour-protocol-test-70mm.dxf'
 doc.saveas(path)
 loaded = ezdxf.readfile(path)
@@ -46,7 +46,7 @@ print(f'Validated: {path}; 70 x 70 mm, 9 entities, 3 per colour, no DXF audit er
 (ROOT/'colour-protocol-test-70mm.svg').write_text('''<svg xmlns="http://www.w3.org/2000/svg" viewBox="-3 -3 76 76" width="608" height="608">
 <rect x="-3" y="-3" width="76" height="76" fill="white"/>
 <g transform="translate(0 70) scale(1 -1)" fill="none" stroke-width="0.35">
-<g stroke="#000000"><rect x="0" y="0" width="70" height="70"/><path d="M56 32L64 40M56 40L64 32"/></g>
+<g stroke="#808080"><rect x="0" y="0" width="70" height="70"/><path d="M56 32L64 40M56 40L64 32"/></g>
 <g stroke="#ff0000"><rect x="5" y="43" width="20" height="17"/><path d="M32 43L49 43L37 61Z"/><circle cx="59" cy="53" r="6"/></g>
 <g stroke="#0000ff"><path d="M6 8L6 31M14 10L22 10L22 17L30 17L30 28M59 17A10 10 0 0 1 39 17"/></g>
 </g></svg>''')

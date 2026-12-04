@@ -1,4 +1,4 @@
-export {parseDXF,positioned,bounds,validateSettings,RED,BLUE} from './geometry.js';
+export {parseDXF,positioned,bounds,validateSettings,RED,BLUE,BLACK} from './geometry.js';
 export {compileJob,prepareJobPreview,MATS,OPTIMISATIONS,optimisationSettings,operationCount} from './job.js';
 export {optimisePaths,previewSegments} from './order.js';
 export {joinCreasesThroughCuts} from './crease-bridges.js';

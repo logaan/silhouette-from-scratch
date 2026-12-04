@@ -26,7 +26,7 @@ test('cut-only skips the blue border before checking margins and keeps the red p
   assert.equal(preview.originalOperationCount, 1);
   assert(preview.segments.filter(s => !s.travel).every(s => s.operation === 'cut'));
   assert(!job.steps.flatMap(s => s.commands).includes('J2'));
-  assert.deepEqual(parseDXF(exportDXF(job)).counts, {cut: 1, crease: 0, ignored: 0});
+  assert.deepEqual(parseDXF(exportDXF(job)).counts, {cut: 1, crease: 0, draw: 0, ignored: 0});
 });
 
 test('disabling cuts omits the blade and red crease connections with either blue tool', () => {

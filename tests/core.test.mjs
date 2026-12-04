@@ -6,8 +6,8 @@ const material=parse(fs.readFileSync('apps/web/materials/quill-100gsm-tracing-pa
 const options={mat:'12x12',sheetWidth:210,sheetHeight:297,x:10,y:10,rotation:0,order:'crease-first'};
 function tiny(entities,layers=''){return `0\nSECTION\n2\nHEADER\n9\n$INSUNITS\n70\n4\n0\nENDSEC\n${layers}0\nSECTION\n2\nENTITIES\n${entities}0\nENDSEC\n0\nEOF\n`;}
 function line(handle,colour,more=''){return `0\nLINE\n5\n${handle}\n8\n0\n62\n${colour}\n${more}10\n0\n20\n0\n11\n10\n21\n10\n`;}
-test('DXF fixture preserves full bounds and exact colours',()=>{assert.deepEqual(drawing.counts,{cut:3,crease:3,ignored:3});assert.equal(drawing.width,70);assert.equal(drawing.height,70);});
-test('true colour overrides indexed red; near red and black are ignored',()=>{const d=parseDXF(tiny(line('A',1,'420\n16711679\n')+line('B',5)+line('C',1,'420\n0\n')));assert.deepEqual(d.counts,{cut:0,crease:1,ignored:2});});
+test('DXF fixture preserves full bounds and exact colours',()=>{assert.deepEqual(drawing.counts,{cut:3,crease:3,draw:0,ignored:3});assert.equal(drawing.width,70);assert.equal(drawing.height,70);});
+test('true colour overrides indexed red; near red is ignored and black draws',()=>{const d=parseDXF(tiny(line('A',1,'420\n16711679\n')+line('B',5)+line('C',1,'420\n0\n')));assert.deepEqual(d.counts,{cut:0,crease:1,draw:1,ignored:1});});
 test('layer true colour overrides layer ACI including nearly-blue',()=>{const layers='0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n70\n1\n0\nLAYER\n2\n0\n70\n0\n62\n1\n420\n254\n0\nENDTAB\n0\nENDSEC\n';const d=parseDXF(tiny(line('A',256)+line('B',5),layers));assert.equal(d.counts.ignored,1);assert.equal(d.counts.crease,1);});
 test('missing units requires an explicit choice',()=>{const text=example.replace(/\$INSUNITS\r?\n\s*70\r?\n\s*4/, '$INSUNITS\n70\n0');assert.throws(()=>parseDXF(text),/units/);assert.equal(parseDXF(text,'mm').width,70);});
 test('compiler never outputs ignored geometry; tools and passes are distinct',()=>{const j=compileJob(drawing,options,material);assert.equal(j.paths.length,6);assert.deepEqual(j.operations.map(o=>[o.tool,o.passes]),[[2,2],[1,1]]);assert.equal(j.steps.filter(s=>s.label.startsWith('Crease ')).length,6);assert.equal(j.steps.filter(s=>s.label.startsWith('Cut ')).length,3);assert(j.steps.flatMap(s=>s.commands).includes('TF8,1'));assert(!j.steps.flatMap(s=>s.commands).includes('D1600,1600'));});
@@ -30,7 +30,7 @@ test('mixed CR and CRLF exports preserve cubic Bézier spans and exact colours',
  const spline=cubicSpline('A',5,controls,true);
  const source=tiny(spline+line('B',1,'420\n15863053\n')).replaceAll('\n','\r').replace('A\r','A\r\n');
  const d=parseDXF(source);
- assert.deepEqual(d.counts,{cut:0,crease:1,ignored:1});
+ assert.deepEqual(d.counts,{cut:0,crease:1,draw:0,ignored:1});
  const points=d.paths[0].points;
  assert.deepEqual(points[0],points.at(-1));
  assert(points.length>8);

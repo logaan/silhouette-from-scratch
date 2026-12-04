@@ -10,7 +10,7 @@ import {parseDXF,positioned,bounds} from '@cut-and-crease/dxf';
 import {prepareJobPreview,MATS,optimisationSettings,operationCount} from '@cut-and-crease/dxf';
 import {CameoBluetooth} from '@cut-and-crease/silhouette';
 const $=id=>document.getElementById(id),NS='http://www.w3.org/2000/svg';
-const sourceOperations=['cut','crease'];
+const sourceOperations=['cut','crease','draw'];
 let view=null,viewMat=null;
 let config,drawing=null,job=null,reviewed=null,rawText='',importError='',busy=false,hasRun=false,liveRun=null;
 let dryRun=isDryRun(),connecting=false;
@@ -23,8 +23,8 @@ function options(){const size=config.sizes.find(s=>s.id===$('sheet').value);retu
 function preset(){const p=structuredClone(config.materials.find(p=>p.id===$('material').value));for(const op of ['cut','crease','pen'])for(const key of ['force','speed','passes',...(op==='cut'?['depth']:[])])p[op][key]=Number($(`${op}-${key}`).value);return p;}
 function loadPreset(){const p=config.materials.find(p=>p.id===$('material').value);$('mat').value=p.mat;$('sheet').value=p.size;$('landscape').checked=false;$('blue-tool').value='emboss';for(const op of ['cut','crease','pen'])for(const key of ['force','speed','passes',...(op==='cut'?['depth']:[])])$(`${op}-${key}`).value=p[op][key];render();}
 function render(){
- if(!config)return;reviewed=null;job=null;const pen=$('blue-tool').value==='pen';$('crease-settings').hidden=pen;$('pen-settings').hidden=!pen;$('blue-title').textContent=pen?'Draw':'Crease';$('blue-holder').textContent=pen?'Pen · holder 2':'Emboss tool · holder 2';$('blue-legend').textContent=pen?'Blue draws':'Blue creases';$('order').options[0].textContent=pen?'Draw, then cut':'Crease, then cut';$('order').options[1].textContent=pen?'Cut, then draw':'Cut, then crease';$('bridge-note').textContent=pen?'Crease connections and continuous crease passes are disabled for pens to avoid extra ink.':$('order').value!=='crease-first'?'Available when creasing before cutting.':'Follows short red sections to join blue creases without lifting. Added creasing is shown in teal.';
- $('include-blue-label').textContent=pen?'Draw':'Crease';
+ if(!config)return;reviewed=null;job=null;const pen=$('blue-tool').value==='pen';$('crease-settings').hidden=pen;$('blue-title').textContent=pen?'Draw':'Crease';$('blue-holder').textContent=pen?'Pen · holder 2':'Emboss tool · holder 2';$('blue-legend').textContent=pen?'Blue draws':'Blue creases';$('order').options[0].textContent=pen?'Draw, then cut':'Draw / crease, then cut';$('order').options[1].textContent=pen?'Cut, then draw':'Cut, then draw / crease';$('bridge-note').textContent=pen?'Crease connections and continuous crease passes are disabled for pens to avoid extra ink.':$('order').value!=='crease-first'?'Available when creasing before cutting.':'Follows short red sections to join blue creases without lifting. Added creasing is shown in teal.';
+ $('include-blue-label').textContent=pen?'Draw blue':'Crease blue';
  for(const op of sourceOperations)$('include-'+op).closest('label').hidden=!drawing?.counts[op];
  const creaseEnabled=$('include-crease').checked&&!!drawing?.counts.crease;
  const cutEnabled=$('include-cut').checked&&!!drawing?.counts.cut;
@@ -40,13 +40,13 @@ function render(){
  node('rect',{x:3,y:3,width:Math.max(0,o.sheetWidth-6),height:Math.max(0,o.sheetHeight-6),fill:'none',stroke:'#aebbaa','stroke-width':.35,'stroke-dasharray':'2 2'},art);
  for(let i=0;i<=mat.width/25.4;i++){const t=node('text',{x:i*25.4,y:-4,'text-anchor':'middle','font-size':3.5,fill:'#81917a'},art);t.textContent=i;}
  for(let i=1;i<=mat.height/25.4;i++){const t=node('text',{x:-5,y:i*25.4,'text-anchor':'middle','font-size':3.5,fill:'#81917a'},art);t.textContent=i;}
- $('empty').hidden=!!drawing;$('counts').textContent=drawing?`${drawing.counts.cut} cut · ${drawing.counts.crease} ${pen?'draw':'crease'} · ${drawing.counts.ignored} ignored`:'Pure #FF0000 and #0000FF only.';
+ $('empty').hidden=!!drawing;$('counts').textContent=drawing?`${drawing.counts.cut} cut · ${drawing.counts.crease} blue ${pen?'draw':'crease'} · ${drawing.counts.draw} black draw · ${drawing.counts.ignored} ignored`:'Red cuts · blue creases · black draws.';
  let valid=false;
  try{
   if(!drawing)throw Error(importError||'Import a drawing to prepare a job.');
   const paths=positioned(drawing,o),b=bounds(paths);
   if(screen==='design')node('rect',{x:b.minX-1,y:b.minY-1,width:b.width+2,height:b.height+2,fill:'transparent',stroke:'#6a997f','stroke-width':.3,'stroke-dasharray':'2 2'},draw);
-  for(const p of paths){if(screen==='preview'&&p.operation!=='ignored'&&!o.enabledOperations.includes(p.operation))continue;if(p.operation==='ignored'&&!$('show-ignored').checked)continue;node('polyline',{points:p.points.map(pt=>pt.join(',')).join(' '),fill:'none',stroke:p.operation==='cut'?'#ed3c34':p.operation==='crease'?'#294ff0':'#b3b7af','stroke-width':1.2,'vector-effect':'non-scaling-stroke','stroke-linejoin':'round'},draw);}
+  for(const p of paths){if(screen==='preview'&&p.operation!=='ignored'&&!o.enabledOperations.includes(p.operation))continue;if(p.operation==='ignored'&&!$('show-ignored').checked)continue;node('polyline',{points:p.points.map(pt=>pt.join(',')).join(' '),fill:'none',stroke:p.operation==='cut'?'#ed3c34':p.operation==='crease'?'#294ff0':p.operation==='draw'?'#202622':'#b3b7af','stroke-width':1.2,'vector-effect':'non-scaling-stroke','stroke-linejoin':'round'},draw);}
   $('dimensions').textContent=`Drawing: ${b.width.toFixed(1)} × ${b.height.toFixed(1)} mm. Drag to position.`;
   job=prepareJobPreview(drawing,o,preset());valid=!!job.runnableJob;
   $('validation').textContent=job.placementError||`Fits your material. ${job.operations.map(op=>`${op.pathCount} ${op.operation} paths × ${op.passes} pass${op.passes>1?'es':''}`).join(' · ')}.`;
@@ -182,12 +182,12 @@ function paintRun(){
  const art=$('run-art');art.replaceChildren();if(!liveRun)return;paintBridges(liveRun.job);
  $('buffer-status').textContent=bufferNotice(liveRun,dryRun);
  const base=$('drawing-art');base.replaceChildren();
- for(const p of liveRun.job.paths)node('polyline',{points:p.points.map(pt=>pt.join(',')).join(' '),fill:'none',stroke:p.operation==='cut'?'#ed3c34':'#294ff0','stroke-width':1.2,'vector-effect':'non-scaling-stroke'},base);
+ for(const p of liveRun.job.paths)node('polyline',{points:p.points.map(pt=>pt.join(',')).join(' '),fill:'none',stroke:p.operation==='cut'?'#ed3c34':p.operation==='draw'?'#202622':'#294ff0','stroke-width':1.2,'vector-effect':'non-scaling-stroke'},base);
  for(const s of liveRun.segments){
   const done=s.stepIndex<=liveRun.completed,active=(liveRun.outstanding?.includes(s.stepIndex)||s.stepIndex===liveRun.active)&&!done;
   if(!done&&!active)continue;
   const uncertain=active&&liveRun.phase==='failed';
-  node('line',{x1:s.from[0],y1:s.from[1],x2:s.to[0],y2:s.to[1],stroke:uncertain?'#b47c22':s.bridge?'#00877f':s.travel?'#82907d':s.operation==='cut'?'#d64036':'#304cdd','stroke-width':s.travel?.6:1.5,'stroke-dasharray':s.travel?'2 2':active?'3 1':'none',class:active&&!uncertain?'live-path':'','vector-effect':'non-scaling-stroke'},art);
+  node('line',{x1:s.from[0],y1:s.from[1],x2:s.to[0],y2:s.to[1],stroke:uncertain?'#b47c22':s.bridge?'#00877f':s.travel?'#82907d':s.operation==='cut'?'#d64036':s.operation==='draw'?'#202622':'#304cdd','stroke-width':s.travel?.6:1.5,'stroke-dasharray':s.travel?'2 2':active?'3 1':'none',class:active&&!uncertain?'live-path':'','vector-effect':'non-scaling-stroke'},art);
  }
  paintOperationProgress(liveRun.job,liveRun.completed,liveRun.outstanding||[]);
  const total=operationCount(liveRun.job),completed=liveRun.job.steps.slice(0,liveRun.completed+1).filter(s=>/^(Cut|Crease|Draw) /.test(s.label)).length;
@@ -214,7 +214,7 @@ function updateTransport(){
 function stopPreview(){if(animation!==null)cancelAnimationFrame(animation);animation=null;lastFrame=0;previewRate=0;updateTransport();}
 function preparePreview(){
  stopPreview();segments=job?.segments||[];timeline=new PreviewTimeline(segments);$('preview-art').replaceChildren();
- previewLines=segments.map(s=>node('line',{x1:s.from[0],y1:s.from[1],x2:s.to[0],y2:s.to[1],stroke:s.bridge?'#00877f':s.travel?'#747b76':s.operation==='cut'?'#a90000':'#001aa9','stroke-width':s.travel?.5:1.5,'stroke-dasharray':s.travel?'2 2':'none',display:'none'},$('preview-art')));
+ previewLines=segments.map(s=>node('line',{x1:s.from[0],y1:s.from[1],x2:s.to[0],y2:s.to[1],stroke:s.bridge?'#00877f':s.travel?'#747b76':s.operation==='cut'?'#a90000':s.operation==='draw'?'#202622':'#001aa9','stroke-width':s.travel?.5:1.5,'stroke-dasharray':s.travel?'2 2':'none',display:'none'},$('preview-art')));
  if(job)node('circle',{id:'preview-marker',r:2,fill:'#1d352a',stroke:'#fff','stroke-width':.5},$('preview-art'));
  const travel=segments.filter(s=>s.travel).reduce((n,s)=>n+Math.hypot(s.to[0]-s.from[0],s.to[1]-s.from[1]),0);const total=job?operationCount(job):0,enabled=job&&Object.values(optimisationSettings(job.options)).some(Boolean),before=job?.originalOperationCount??total;
  $('play-preview').disabled=$('restart-preview').disabled=!segments.length;
@@ -257,6 +257,6 @@ $('back-preview').onclick=()=>{stopPreview();timeline?.step(-1);paintPreview();}
 $('next-preview').onclick=()=>{stopPreview();timeline?.step(1);paintPreview();};
 $('rewind-preview').onclick=()=>playPreview(-800);
 $('forward-preview').onclick=()=>playPreview(800);
-for(const id of ['include-cut','include-crease','optimise','join-paths','collinear','reverse-passes','crease-bridges','continuous-creases','batch-operations'])$(id).onchange=render;
+for(const id of ['include-cut','include-crease','include-draw','optimise','join-paths','collinear','reverse-passes','crease-bridges','continuous-creases','batch-operations'])$(id).onchange=render;
 history.replaceState({screen:'connect'},'','#connect');showScreen('connect');
 try{const res=await fetch('./config.json');if(!res.ok)throw Error('Material configuration unavailable. Run npm run build.');config=await res.json();for(const [id,items]of [['material',config.materials],['sheet',config.sizes]])for(const item of items){const op=document.createElement('option');op.value=item.id;op.textContent=item.name;$(id).appendChild(op);}$('sheet').value='a3';$('material').value='makr-180gsm-paper-cardstock';loadPreset();$('choose-dry-run').disabled=false;$('connect').disabled=false;if(dryRun){$('dry-run-banner').hidden=false;await device.connect();navigate('material');}else if(!navigator.bluetooth)$('connection').textContent='Chrome required for Bluetooth';else{try{connecting=true;$('choose-dry-run').disabled=true;$('connect').disabled=true;$('connection').textContent='Checking saved connection…';if(await device.reconnect())navigate('material');else $('connection').textContent='Not connected';}catch{$('connection').textContent='Could not reconnect. Turn on your Cameo and connect below.';}finally{connecting=false;$('choose-dry-run').disabled=false;$('connect').disabled=false;}}}catch(err){toast(err.message);}

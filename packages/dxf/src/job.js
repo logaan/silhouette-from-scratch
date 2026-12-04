@@ -11,6 +11,13 @@ export const operationCount=job=>job.operations.reduce((n,o)=>n+(o.operationCoun
 export function compileJob(drawing,options,preset){
  return buildJob(drawing,options,preset,false);
 }
+export function stepsFromOperation(job,start){
+ if(!Number.isInteger(start)||!job.steps[start]?.sourceOperation)throw Error('Choose a path operation in the reviewed job');
+ const firstSetup=job.steps.findIndex(step=>step.toolSetup);
+ const setup=job.steps.slice(0,start).findLast(step=>step.toolSetup);
+ if(!setup)throw Error('Missing tool setup for the selected operation');
+ return [...job.steps.slice(0,firstSetup),setup,...job.steps.slice(start)];
+}
 export function prepareJobPreview(drawing,options,preset){
  return buildJob(drawing,options,preset,true);
 }

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {compileJob, exportDXF, parseDXF, prepareJobPreview} from '@cut-and-crease/dxf';
+import {compileJob, stepsFromOperation, exportDXF, parseDXF, prepareJobPreview} from '@cut-and-crease/dxf';
 
 const drawing = {
   counts: {cut: 1, crease: 1, ignored: 0},
@@ -49,4 +49,19 @@ test('an empty selection cannot compile a job or schedule tracking movement', ()
   for (const build of [compileJob, prepareJobPreview]) {
     assert.throws(() => build(drawing, {...options, prepareTracking: true, enabledOperations: []}, preset), /Select at least one operation/);
   }
+});
+
+test('a fresh partial run keeps mat preparation, the selected tool and the remaining path passes',()=>{
+ const mixed={counts:{ignored:0},paths:[
+  {operation:'crease',points:[[0,0],[5,0]]},{operation:'cut',points:[[5,0],[10,0]]}
+ ]};
+ for(const prepareTracking of [false,true]){
+  const job=compileJob(mixed,{...options,x:5,y:5,prepareTracking},preset);
+  const firstSetup=job.steps.findIndex(step=>step.toolSetup);
+  for(const [start,step] of job.steps.entries()){
+   if(!step.sourceOperation){assert.throws(()=>stepsFromOperation(job,start));continue;}
+   const setup=job.steps.slice(0,start).findLast(s=>s.toolSetup);
+   assert.deepEqual(stepsFromOperation(job,start),[...job.steps.slice(0,firstSetup),setup,...job.steps.slice(start)]);
+  }
+ }
 });

@@ -7,7 +7,7 @@ import {previewSegments} from '@cut-and-crease/dxf';
 import {RISK_KEY,acknowledgementState,acknowledge} from './acknowledgement.js';
 import {panView,zoomView} from './viewport.js';
 import {parseDXF,positioned,bounds} from '@cut-and-crease/dxf';
-import {prepareJobPreview,MATS,optimisationSettings,operationCount} from '@cut-and-crease/dxf';
+import {prepareJobPreview,stepsFromOperation,MATS,optimisationSettings,operationCount} from '@cut-and-crease/dxf';
 import {CameoBluetooth} from '@cut-and-crease/silhouette';
 const $=id=>document.getElementById(id),NS='http://www.w3.org/2000/svg';
 const sourceOperations=['cut','crease','draw'];
@@ -63,6 +63,7 @@ function review(){
  $('ready-check').checked=false;
  updateRun();
  preparePreview();
+ configureStartPicker();
  const content=$('review-content');content.replaceChildren();
  if(!job)return;
  const p=document.createElement('p');p.textContent=`${job.material} · ${MATS[job.mat].name} mat · ${job.sheet.width} × ${job.sheet.height} mm material`;content.appendChild(p);
@@ -111,8 +112,10 @@ function showPauseState(){
   $('progress-label').textContent=liveRun.label;
  }
 }
-function setBusy(value){busy=value;if(!value){$('resume-picker').hidden=true;$('resume').hidden=true;$('resume-confirm').hidden=true;$('stop').hidden=false;}for(const el of document.querySelectorAll('main input,main select,main button,#connect'))el.disabled=value;$('stop').disabled=!value;$('reset-view').disabled=false;$('save-log').disabled=false;if(!value){render();$('connect').disabled=false;showScreen('run');}updateRun();}
-async function run(){if(!reviewed||busy||!device.connected||!$('ready-check').checked)return;if(!refreshRisk().accepted){updateRun();return;}const snapshot=reviewed;snapshot.build={commit:document.querySelector('.build-footer a').title,url:document.querySelector('.build-footer a').href};liveRun={job:snapshot,segments:previewSegments(snapshot),completed:-1,active:-1,phase:'starting',outstanding:[],label:'Starting the job.'};$('run-title').textContent=dryRun?'Simulating your job.':'Your job is in motion.';$('run-description').textContent=dryRun?'The simulated Cameo accepts every command without moving hardware.':'Keep the machine attended while it works.';hasRun=true;navigate('run');setBusy(true);
+function setBusy(value){busy=value;$('repeat-job').hidden=value;if(!value){$('resume-picker').hidden=true;$('resume').hidden=true;$('resume-confirm').hidden=true;$('stop').hidden=false;}for(const el of document.querySelectorAll('main input,main select,main button,#connect'))el.disabled=value;$('stop').disabled=!value;$('reset-view').disabled=false;$('save-log').disabled=false;if(!value){render();$('connect').disabled=false;showScreen('run');}updateRun();}
+async function run(){if(!reviewed||busy||!device.connected||!$('ready-check').checked)return;if(!refreshRisk().accepted){updateRun();return;}const snapshot=reviewed;
+ if(Number($('start-position').value)>1)snapshot.steps=stepsFromOperation(snapshot,startChoices[Number($('start-position').value)-1]);
+ snapshot.build={commit:document.querySelector('.build-footer a').title,url:document.querySelector('.build-footer a').href};liveRun={job:snapshot,segments:previewSegments(snapshot),completed:-1,active:-1,phase:'starting',outstanding:[],label:'Starting the job.'};$('run-title').textContent=dryRun?'Simulating your job.':'Your job is in motion.';$('run-description').textContent=dryRun?'The simulated Cameo accepts every command without moving hardware.':'Keep the machine attended while it works.';hasRun=true;navigate('run');setBusy(true);
  try{device.batchLimit=optimisationSettings(snapshot.options).batching?'tool':1;await device.run(snapshot,(p,label,detail={})=>{liveRun.label=label;liveRun.phase=detail.phase;liveRun.outstanding=detail.outstanding||[];liveRun.active=detail.stepIndex??-1;if(detail.completed!==undefined)liveRun.completed=detail.completed;
  if(detail.phase==='completed')liveRun.completed=detail.stepIndex;
  if(detail.phase==='paused'){
@@ -137,6 +140,7 @@ $('download-dxf').onclick=()=>{if(!job?.runnableJob||busy)return;try{const stem=
 $('save-log').onclick=()=>download('silhouette-activity.json',JSON.stringify({version:2,build:{commit:document.querySelector('.build-footer a').title,url:document.querySelector('.build-footer a').href},mode:dryRun?'dry-run':'hardware',identity:device.identity||null,events:device.log},null,2));
 $('choose-dry-run').onclick=async()=>{if(busy||connecting)return;device.disconnect();dryRun=true;device=new DryRunCameo(connectionChanged);$('dry-run-banner').hidden=false;await device.connect();navigate('material');};
 $('connect').onclick=async()=>{if(busy||connecting)return;if(dryRun){device.disconnect();dryRun=false;device=new CameoBluetooth(connectionChanged);$('dry-run-banner').hidden=true;}if(device.connected){device.disconnect();return;}try{connecting=true;$('choose-dry-run').disabled=true;$('connect').disabled=true;$('connection').textContent='Choosing device…';await device.connect();navigate('material');}catch(err){toast(err.message);$('connection').textContent='Not connected';}finally{connecting=false;$('choose-dry-run').disabled=false;$('connect').disabled=false;updateRun();}};
+$('repeat-job').onclick=()=>{if(!busy)navigate('preview');};
 $('stop').onclick=()=>{device.pause();showPauseState();};
 function selectResume(position){
  const choices=liveRun.resumeChoices;
@@ -158,18 +162,22 @@ $('confirm-resume').onclick=()=>{device.resume(liveRun.repeatStep);liveRun.resum
 let drag=null;
 function coord(e){const p=new DOMPoint(e.clientX,e.clientY);return p.matrixTransform($('canvas').getScreenCTM().inverse());}
 $('canvas').addEventListener('click',e=>{
- const choices=liveRun?.resumeChoices;
- if(screen!=='run'||!busy||!choices?.length)return;
+ const preview=screen==='preview'&&reviewed;
+ const choices=preview?startChoices:screen==='run'&&busy?liveRun?.resumeChoices:null;
+ if(!choices?.length)return;
  const p=coord(e),eligible=new Set(choices);
  let nearest,limit=10/$('canvas').getScreenCTM().a;
- for(const s of liveRun.segments){
+ for(const s of preview?segments:liveRun.segments){
   if(s.travel||!eligible.has(s.stepIndex))continue;
   const [x,y]=s.from,dx=s.to[0]-x,dy=s.to[1]-y;
   const t=Math.max(0,Math.min(1,((p.x-x)*dx+(p.y-y)*dy)/(dx*dx+dy*dy)||0));
   const distance=Math.hypot(p.x-x-t*dx,p.y-y-t*dy);
   if(distance<=limit){limit=distance;nearest=s.stepIndex;}
  }
- if(nearest!==undefined){selectResume(choices.indexOf(nearest));paintRun();}
+ if(nearest===undefined)return;
+ const position=choices.indexOf(nearest);
+ if(preview)selectStart(position+1);
+ else{selectResume(position);paintRun();}
 });
 function applyView(){if(view)$('canvas').setAttribute('viewBox',`${view.x} ${view.y} ${view.width} ${view.height}`);}
 $('reset-view').onclick=()=>{const mat=MATS[viewMat];view={x:-18,y:-18,width:mat.width+36,height:mat.height+36};applyView();};
@@ -216,6 +224,11 @@ function paintBridges(current){
  const art=$('bridge-art');art.replaceChildren();
  for(const p of current?.bridges||[])node('polyline',{points:p.points.map(pt=>pt.join(',')).join(' '),fill:'none',stroke:'#00877f','stroke-width':2,'stroke-dasharray':'3 2','vector-effect':'non-scaling-stroke'},art);
 }
+function highlightOperation(art,allSegments,stepIndex){
+  const selected=allSegments.filter(s=>s.stepIndex===stepIndex&&!s.travel);
+  for(const s of selected)node('line',{x1:s.from[0],y1:s.from[1],x2:s.to[0],y2:s.to[1],stroke:'#a35000','stroke-width':4,'vector-effect':'non-scaling-stroke'},art);
+  if(selected.length)node('circle',{cx:selected[0].from[0],cy:selected[0].from[1],r:2,fill:'#a35000',stroke:'white','stroke-width':.6},art);
+}
 function paintRun(){
  const art=$('run-art');art.replaceChildren();if(!liveRun)return;paintBridges(liveRun.job);
  $('buffer-status').textContent=bufferNotice(liveRun,dryRun);
@@ -228,12 +241,10 @@ function paintRun(){
   node('line',{x1:s.from[0],y1:s.from[1],x2:s.to[0],y2:s.to[1],stroke:uncertain?'#b47c22':s.bridge?'#00877f':s.travel?'#82907d':s.operation==='cut'?'#d64036':s.operation==='draw'?'#202622':'#304cdd','stroke-width':s.travel?.6:1.5,'stroke-dasharray':s.travel?'2 2':active?'3 1':'none',class:active&&!uncertain?'live-path':'','vector-effect':'non-scaling-stroke'},art);
  }
  if(liveRun.resumeChoices&&liveRun.repeatStep!==undefined){
-  const selected=liveRun.segments.filter(s=>s.stepIndex===liveRun.repeatStep&&!s.travel);
-  for(const s of selected)node('line',{x1:s.from[0],y1:s.from[1],x2:s.to[0],y2:s.to[1],stroke:'#a35000','stroke-width':4,'vector-effect':'non-scaling-stroke'},art);
-  if(selected.length)node('circle',{cx:selected[0].from[0],cy:selected[0].from[1],r:2,fill:'#a35000',stroke:'white','stroke-width':.6},art);
+  highlightOperation(art,liveRun.segments,liveRun.repeatStep);
  }
  paintOperationProgress(liveRun.job,liveRun.completed,liveRun.outstanding||[]);
- const total=operationCount(liveRun.job),completed=liveRun.job.steps.slice(0,liveRun.completed+1).filter(s=>/^(Cut|Crease|Draw) /.test(s.label)).length;
+ const total=liveRun.job.steps.filter(s=>s.sourceOperation).length,completed=liveRun.job.steps.slice(0,liveRun.completed+1).filter(s=>/^(Cut|Crease|Draw) /.test(s.label)).length;
  $('live-note').textContent=`${completed} of ${total} operations confirmed complete. `+(liveRun.phase==='failed'?'The amber path was not confirmed complete.':liveRun.phase==='complete'?'All operations completed.':liveRun.outstanding?.length>1?'Highlighted paths are the outstanding batch; the exact active operation is unknown.':'The animated path is active; exact tool position is not reported.');
 }
 function paintOperationProgress(current,completed,outstanding=[],fraction=0,active=-1){
@@ -255,6 +266,30 @@ function updateTransport(){
  $('rewind-preview').setAttribute('aria-pressed',String(playing&&previewRate<0));$('forward-preview').setAttribute('aria-pressed',String(playing&&previewRate>200));
 }
 function stopPreview(){if(animation!==null)cancelAnimationFrame(animation);animation=null;lastFrame=0;previewRate=0;updateTransport();}
+let startChoices=[];
+function configureStartPicker(){
+ startChoices=reviewed?.steps.flatMap((step,index)=>step.sourceOperation?[index]:[])??[];
+ $('start-picker').hidden=!startChoices.length;
+ $('start-position').max=startChoices.length;
+ selectStart(1);
+}
+function selectStart(position){
+ $('start-position').value=position;
+ $('reset-start').disabled=position===1;
+ $('ready-check').checked=false;
+ $('run').textContent=position===1?'Run job':`Run from operation ${position}`;
+ $('start-highlight')?.remove();
+ const step=startChoices[position-1];
+ if(step!==undefined){
+  const label=`Operation ${position} of ${startChoices.length} · ${reviewed.steps[step].label}`;
+  $('start-selection').textContent=label;
+  $('start-position').setAttribute('aria-valuetext',label);
+  if(position>1)highlightOperation(node('g',{id:'start-highlight'},$('preview-art')),segments,step);
+ }
+ updateRun();
+}
+$('start-position').oninput=e=>selectStart(Number(e.target.value));
+$('reset-start').onclick=()=>selectStart(1);
 function preparePreview(){
  stopPreview();segments=job?.segments||[];timeline=new PreviewTimeline(segments);$('preview-art').replaceChildren();
  previewLines=segments.map(s=>node('line',{x1:s.from[0],y1:s.from[1],x2:s.to[0],y2:s.to[1],stroke:s.bridge?'#00877f':s.travel?'#747b76':s.operation==='cut'?'#a90000':s.operation==='draw'?'#202622':'#001aa9','stroke-width':s.travel?.5:1.5,'stroke-dasharray':s.travel?'2 2':'none',display:'none'},$('preview-art')));

@@ -122,3 +122,34 @@ test('resuming from an earlier pen path restores its tool and repeats the suffix
  assert.equal(passes,1);
  assert.deepEqual(writes,['INIT','J2','M1,1','M2,2','J1','M3,3','J2','M2,2','J1','M3,3','END']);
 });
+
+test('control pause during a write holds the next path until polled ready and explicitly resumed',async()=>{
+ const c=new CameoBluetooth();c.connected=true;c.simulated=true;c.batchLimit='tool';
+ const ready=c.ready.bind(c);
+ c.ready=(...args)=>{c.pollClock={wait:async()=>{},close(){}};return ready(...args);};
+ const statuses=['0','0','3','1','0','0','0','0','0','0'];
+ const phases=[],writes=[];
+ c.query=async()=>{
+  const status=statuses.shift();
+  if(status==='1')c.receiveControl(Uint8Array.of(49,3));
+  assert.ok(status);return status;
+ };
+ c.send=async bytes=>{
+  writes.push(new TextDecoder().decode(bytes));
+  if(writes.length===1){
+   c.receiveControl(Uint8Array.of(51,3));
+   assert.equal(phases.at(-1),'device-paused');
+   c.receiveControl(Uint8Array.of(51,3));
+  }
+ };
+ const steps=['Cut 1','Cut 2'].map((label,i)=>({label,commands:['M'+i+',0'],wait:true}));
+ await c.run({steps},(p,l,d)=>{
+  phases.push(d.phase);
+  if(d.phase==='paused'){
+   assert.equal(writes.length,1);assert.equal(statuses.length,4);c.resume();
+  }
+ });
+ assert.equal(phases.filter(p=>p==='device-paused').length,1);
+ assert.equal(c.log.filter(e=>e.type==='device-pause-cleared').length,1);
+ assert.deepEqual(writes,['M0,0\x03','M1,0\x03']);assert.equal(statuses.length,0);
+});

@@ -230,22 +230,33 @@ function highlightOperation(art,allSegments,stepIndex){
   if(selected.length)node('circle',{cx:selected[0].from[0],cy:selected[0].from[1],r:2,fill:'#a35000',stroke:'white','stroke-width':.6},art);
 }
 function paintRun(){
- const art=$('run-art');art.replaceChildren();if(!liveRun)return;paintBridges(liveRun.job);
+ if(!liveRun)return;
+ const art=$('run-art');
+ if(!liveRun.pathLayers){
+  art.replaceChildren();
+  const layers=[.5,.75,1].map(opacity=>node('g',{opacity},art));
+  const selection=node('g',{},art),steps=new Map();
+  for(const s of liveRun.segments){
+   let group=steps.get(s.stepIndex);
+   if(!group){group=node('g',{},layers[0]);steps.set(s.stepIndex,group);}
+   const color=s.bridge?'#00877f':s.travel?'#82907d':s.operation==='cut'?'#d64036':s.operation==='draw'?'#202622':'#304cdd';
+   node('line',{x1:s.from[0],y1:s.from[1],x2:s.to[0],y2:s.to[1],stroke:color,'stroke-width':s.travel?.6:1.5,'stroke-dasharray':s.travel?'2 2':'none','vector-effect':'non-scaling-stroke'},group);
+  }
+  liveRun.pathLayers={layers,steps,selection};
+ }
+ const {layers,steps,selection}=liveRun.pathLayers;
+ const buffered=new Set(liveRun.outstanding);
+ for(const [index,group] of steps){
+  const layer=index<=liveRun.completed?layers[2]:buffered.has(index)?layers[1]:layers[0];
+  if(group.parentNode!==layer)layer.appendChild(group);
+ }
+ layers[1].classList.toggle('unconfirmed-error',liveRun.phase==='failed');
+ selection.replaceChildren();
+ if(liveRun.resumeChoices&&liveRun.repeatStep!==undefined)highlightOperation(selection,liveRun.segments,liveRun.repeatStep);
  $('buffer-status').textContent=bufferNotice(liveRun,dryRun);
- const base=$('drawing-art');base.replaceChildren();
- for(const p of liveRun.job.paths)node('polyline',{points:p.points.map(pt=>pt.join(',')).join(' '),fill:'none',stroke:p.operation==='cut'?'#ed3c34':p.operation==='draw'?'#202622':'#294ff0','stroke-width':1.2,'vector-effect':'non-scaling-stroke'},base);
- for(const s of liveRun.segments){
-  const done=s.stepIndex<=liveRun.completed,active=(liveRun.outstanding?.includes(s.stepIndex)||s.stepIndex===liveRun.active)&&!done;
-  if(!done&&!active)continue;
-  const uncertain=active&&liveRun.phase==='failed';
-  node('line',{x1:s.from[0],y1:s.from[1],x2:s.to[0],y2:s.to[1],stroke:uncertain?'#b47c22':s.bridge?'#00877f':s.travel?'#82907d':s.operation==='cut'?'#d64036':s.operation==='draw'?'#202622':'#304cdd','stroke-width':s.travel?.6:1.5,'stroke-dasharray':s.travel?'2 2':active?'3 1':'none',class:active&&!uncertain?'live-path':'','vector-effect':'non-scaling-stroke'},art);
- }
- if(liveRun.resumeChoices&&liveRun.repeatStep!==undefined){
-  highlightOperation(art,liveRun.segments,liveRun.repeatStep);
- }
  paintOperationProgress(liveRun.job,liveRun.completed,liveRun.outstanding||[]);
  const total=liveRun.job.steps.filter(s=>s.sourceOperation).length,completed=liveRun.job.steps.slice(0,liveRun.completed+1).filter(s=>/^(Cut|Crease|Draw) /.test(s.label)).length;
- $('live-note').textContent=`${completed} of ${total} operations confirmed complete. `+(liveRun.phase==='failed'?'The amber path was not confirmed complete.':liveRun.phase==='complete'?'All operations completed.':liveRun.outstanding?.length>1?'Highlighted paths are the outstanding batch; the exact active operation is unknown.':'The animated path is active; exact tool position is not reported.');
+ $('live-note').textContent=`${completed} of ${total} operations confirmed complete. `+(liveRun.phase==='failed'?'The amber path was not confirmed complete.':liveRun.phase==='complete'?'All operations completed.':'Paths are 100% opaque when confirmed, 75% while sending or buffered, and 50% before sending.');
 }
 function paintOperationProgress(current,completed,outstanding=[],fraction=0,active=-1){
  const operations=(current?.steps??[]).map((s,index)=>({index,operation:/^(Cut|Crease|Draw) /.exec(s.label)?.[1]})).filter(s=>s.operation),total=operations.length;
